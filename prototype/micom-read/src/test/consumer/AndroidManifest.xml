@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.jsapi.consumer.fixture">
+    <uses-sdk android:minSdkVersion="17" android:targetSdkVersion="17" />
+    <uses-permission android:name="com.hkmc.permission.AUTOMOTIVE_STATE" />
+    <application>
+        <uses-library android:name="automotive" android:required="true" />
+        <uses-library android:name="com.hkmc.ext.hcan" android:required="true" />
+    </application>
+</manifest>

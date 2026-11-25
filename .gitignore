@@ -1,0 +1,22 @@
+# Firmware binaries and analysis evidence stay in the local project workspace.
+/assets/
+/evidence/
+/@memory/
+
+# Generated APKs, build results, and compiler outputs.
+/build/
+/prototype/**/artifacts/
+*.idsig
+*.class
+*.jar
+*.apk
+**/__pycache__/
+*.py[cod]
+.DS_Store
+
+# JA-14 handoff allowlist: guide and approved status-only Tester APK only.
+/handoff/*
+!/handoff/
+/handoff/*
+!/handoff/JA-14-OTHER-LAPTOP.md
+!/handoff/js-api-vehicle-tester-20261125-ja11.apk

@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.jsapi.tester">
+  <uses-sdk android:minSdkVersion="17" android:targetSdkVersion="17" />
+  <uses-permission android:name="com.hkmc.permission.AUTOMOTIVE_STATE" />
+  <uses-permission android:name="android.permission.BLUETOOTH" />
+  <permission android:name="org.jsapi.tester.permission.BIND_VEHICLE_API"
+      android:protectionLevel="signature" />
+  <application android:label="JS Vehicle API tester" android:allowBackup="false" android:debuggable="true">
+    <uses-library android:name="com.hkmc.ext.hcan" android:required="false" />
+    <uses-library android:name="automotive" android:required="false" />
+    <activity android:name=".MainActivity" android:exported="true">
+      <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+    </activity>
+    <service android:name=".TesterApiService" android:exported="true"
+        android:permission="org.jsapi.tester.permission.BIND_VEHICLE_API" />
+  </application>
+</manifest>

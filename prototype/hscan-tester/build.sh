@@ -1,0 +1,71 @@
+#!/bin/sh
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
+SDK_JAR=${ANDROID_17_JAR:-"$ROOT/../toolchains/android-sdk/platforms/android-17/android.jar"}
+JDK=${JAVA_17_HOME:-"$ROOT/../toolchains/jdk-17.0.21+9/Contents/Home"}
+TOOLS=${ANDROID_BUILD_TOOLS:-"$HOME/Library/Android/sdk/build-tools/35.0.0"}
+OUT=${1:?Provide a new output APK path}
+case "$OUT" in
+  *.apk) CONSUMER_OUT=${2:-"${OUT%.apk}-consumer.apk"} ;;
+  *) CONSUMER_OUT=${2:-"$OUT-consumer.apk"} ;;
+esac
+[ ! -e "$OUT" ] || { echo "Output already exists: $OUT" >&2; exit 1; }
+[ ! -e "$CONSUMER_OUT" ] || { echo "Output already exists: $CONSUMER_OUT" >&2; exit 1; }
+[ "$OUT" != "$CONSUMER_OUT" ] || { echo 'Tester and consumer outputs must differ' >&2; exit 1; }
+mkdir -p "$ROOT/build/tmp"
+WORK=$(mktemp -d "$ROOT/build/tmp/js-api-apk.XXXXXXXX")
+trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+mkdir -p "$WORK/classes" "$WORK/stubs" "$WORK/dex" "$WORK/consumer-classes" \
+  "$WORK/consumer-dex" "$WORK/consumer-compile" "$WORK/testclasses"
+
+find "$ROOT/prototype/hscan-read/src/compileOnly/java" -name '*.java' -print > "$WORK/stubs.list"
+find "$ROOT/prototype/micom-read/stubs" -name '*.java' -print >> "$WORK/stubs.list"
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
+  -d "$WORK/stubs" @"$WORK/stubs.list"
+"$JDK/bin/jar" cf "$WORK/compile-only-stubs.jar" -C "$WORK/stubs" .
+
+: > "$WORK/sources.list"
+for module in vehicle-api-core vehicle-api-integration hscan-read micom-read provider-read \
+  provider-observe hscan-diagnostic-broadcast tappservice-read hscan-mux-read nmode-performance; do
+  find "$ROOT/prototype/$module/src/main/java" -name '*.java' -print >> "$WORK/sources.list"
+done
+find "$HERE/src" -name '*.java' -print >> "$WORK/sources.list"
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
+  -classpath "$WORK/stubs" -d "$WORK/classes" @"$WORK/sources.list"
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
+  -classpath "$WORK/classes" -d "$WORK/consumer-compile" \
+  "$ROOT/prototype/vehicle-api-integration/src/test/consumer/VehicleApiIntegrationConsumerCompile.java"
+find "$HERE/consumer/src" -name '*.java' -print > "$WORK/consumer-sources.list"
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
+  -classpath "$WORK/classes" -d "$WORK/consumer-classes" @"$WORK/consumer-sources.list"
+find "$ROOT/prototype/vehicle-api-integration/src/test/java" -name '*.java' -print > "$WORK/test-sources.list"
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
+  -classpath "$WORK/classes:$WORK/stubs" -d "$WORK/testclasses" @"$WORK/test-sources.list"
+"$JDK/bin/java" -classpath "$WORK/classes:$WORK/stubs:$WORK/testclasses:$SDK_JAR" \
+  org.jsapi.integration.VehicleApiIntegrationHostTest
+"$JDK/bin/jar" cf "$WORK/classes.jar" -C "$WORK/classes" .
+JAVA_HOME="$JDK" "$TOOLS/d8" --min-api 17 --lib "$SDK_JAR" --lib "$WORK/compile-only-stubs.jar" \
+  --output "$WORK/dex" "$WORK/classes.jar"
+"$TOOLS/aapt" package -f -M "$HERE/AndroidManifest.xml" -I "$SDK_JAR" -F "$WORK/unsigned.apk"
+(cd "$WORK/dex" && "$TOOLS/aapt" add "$WORK/unsigned.apk" classes.dex)
+"$TOOLS/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
+"$JDK/bin/jar" cf "$WORK/consumer-classes.jar" -C "$WORK/consumer-classes" .
+JAVA_HOME="$JDK" "$TOOLS/d8" --min-api 17 --lib "$SDK_JAR" \
+  --lib "$WORK/compile-only-stubs.jar" --output "$WORK/consumer-dex" \
+  "$WORK/classes.jar" "$WORK/consumer-classes.jar"
+"$TOOLS/aapt" package -f -M "$HERE/consumer/AndroidManifest.xml" -I "$SDK_JAR" \
+  -F "$WORK/consumer-unsigned.apk"
+(cd "$WORK/consumer-dex" && "$TOOLS/aapt" add "$WORK/consumer-unsigned.apk" classes.dex)
+"$TOOLS/zipalign" -f 4 "$WORK/consumer-unsigned.apk" "$WORK/consumer-aligned.apk"
+"$JDK/bin/keytool" -genkeypair -keystore "$WORK/test.jks" -storepass android -keypass android \
+  -alias test -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=JS API local test' >/dev/null 2>&1
+JAVA_HOME="$JDK" "$TOOLS/apksigner" sign --ks "$WORK/test.jks" --ks-pass pass:android \
+  --key-pass pass:android --out "$OUT" "$WORK/aligned.apk"
+JAVA_HOME="$JDK" "$TOOLS/apksigner" sign --ks "$WORK/test.jks" --ks-pass pass:android \
+  --key-pass pass:android --out "$CONSUMER_OUT" "$WORK/consumer-aligned.apk"
+JAVA_HOME="$JDK" "$TOOLS/apksigner" verify --verbose --min-sdk-version 17 "$OUT"
+JAVA_HOME="$JDK" "$TOOLS/apksigner" verify --verbose --min-sdk-version 17 "$CONSUMER_OUT"
+echo "Built API 17 integration tester and external consumer with the same disposable test key:"
+echo "  tester: $OUT"
+echo "  consumer: $CONSUMER_OUT"
