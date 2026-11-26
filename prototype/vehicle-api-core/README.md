@@ -8,7 +8,7 @@ Dashboard에서 사용하는 신호별 만료 시간은 화면 갱신 정책이�
 
 `FakeVehicleAdapter`는 명시적으로 구성한 시나리오 이벤트와 이미 해석된 덤프 표본을 주어진 순서대로 재생한다. 재생은 가상 시간을 기다리거나 차량 동작을 흉내 내지 않는다. 향후 JSON·바이트 덤프를 사용할 경우 별도 decoder가 `SignalReading`으로 변환한 뒤 넘겨야 한다.
 
-현재 `RealVehicleAdapter`는 실제 HSCAN/MICOM/OEM 연결 코드가 아니라 도메인 `VehicleDataSource`를 등록·라우팅하는 조립 지점이다. `VehicleControlApi` 요청은 별도 계약이며, 명시적 opt-in이 없으면 거부하고 dry-run은 OEM 호출 없이 종료한다. JS V119의 제어 ABI가 검증되지 않은 실행 요청은 `UNSUPPORTED` / `API_MISMATCH`로 닫힌다. 따라서 이 구현은 실제 명령 전송이나 차량 제어 경로를 제공하지 않는다. 기존 8개 프로토타입 이관은 별도 Paca 작업이며, 이 코어만으로 차량 연결·권한·신호 값을 보장하지 않는다.
+현재 `RealVehicleAdapter`는 실제 HSCAN/MICOM/OEM 연결 코드가 아니라 도메인 `VehicleDataSource`를 등록·라우팅하는 조립 지점이다. `VehicleControlApi` 요청은 별도 계약이며, 명시적 opt-in이 없으면 거부하고 dry-run은 OEM 호출 없이 종료한다. 현행 HMD5 근거에서 제어 ABI가 확인되지 않은 실행 요청은 `UNSUPPORTED` / `API_MISMATCH`로 닫힌다. 따라서 이 구현은 실제 명령 전송이나 차량 제어 경로를 제공하지 않는다. 기존 프로토타입은 HMD5의 권한·입력·신호 계약이 확인되기 전까지 후보이며, 이 코어만으로 차량 연결·권한·신호 값을 보장하지 않는다.
 
 ## 검사
 

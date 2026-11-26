@@ -9,7 +9,7 @@ import org.jsapi.core.SignalReading;
 import org.jsapi.core.SignalState;
 import org.jsapi.core.SourceStatus;
 
-/** Probes the JS N-mode app service without assuming an external Binder contract. */
+/** Probes a historical N-mode service candidate without assuming an HMD5 Binder contract. */
 final class NModeAppSurfaceVehicleDataSource extends BaseVehicleDataSource {
     static final String POWER = VehicleSignalIds.NMODE_POWER;
     static final String TORQUE = VehicleSignalIds.NMODE_TORQUE;
@@ -18,6 +18,7 @@ final class NModeAppSurfaceVehicleDataSource extends BaseVehicleDataSource {
     static final String OIL_COOLANT_TEMPERATURE =
             VehicleSignalIds.NMODE_OIL_COOLANT_TEMPERATURE;
 
+    // Historical candidate; HMD5 image membership and external access are unverified.
     static final String SERVICE_PACKAGE = "com.hkmc.app.nmode.ui";
     static final String SERVICE_CLASS =
             "com.hkmc.app.nmode.service.CANInformationAppService";
@@ -57,7 +58,7 @@ final class NModeAppSurfaceVehicleDataSource extends BaseVehicleDataSource {
             started = true;
             binding = true;
             setStatus(SourceStatus.State.INITIALIZING, "BINDING_NMODE_SERVICE",
-                    "Binding to the JS V119 N-mode service to inspect its external surface.");
+                    "Binding to a historical N-mode service candidate; HMD5 image presence, permission, and external contract are unverified.");
         }
 
         boolean accepted;
@@ -122,7 +123,7 @@ final class NModeAppSurfaceVehicleDataSource extends BaseVehicleDataSource {
         return state(signalId, SignalState.NOT_RECEIVED,
                 status.getErrorCode() == null ? "BIND_NOT_ATTEMPTED" : status.getErrorCode(),
                 status.getDetail() == null
-                        ? "JS V119 exposes these values only through its app-local service object."
+                        ? "No HMD5 external read contract for these values is verified."
                         : status.getDetail());
     }
 
@@ -166,7 +167,7 @@ final class NModeAppSurfaceVehicleDataSource extends BaseVehicleDataSource {
                         "The JS N-mode service connected without a Binder.");
             } else {
                 setStatus(SourceStatus.State.ERROR, "API_MISMATCH",
-                        "JS V119 returns an app-local LocalBinder. No external read transaction for the app-local getters is documented.");
+                        "The candidate service returned a Binder, but its HMD5 external read contract is unverified.");
             }
             releaseWhenBound = true;
             shouldUnbind = bound && !unbinding;

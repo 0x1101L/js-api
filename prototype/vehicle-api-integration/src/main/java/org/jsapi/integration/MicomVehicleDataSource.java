@@ -32,7 +32,7 @@ final class MicomVehicleDataSource extends BaseVehicleDataSource {
     private volatile SignalReading<?> lastIgnition;
 
     MicomVehicleDataSource(Context context) {
-        super("micom-read", new String[] { SPEED, GEAR, PARKING, IGNITION });
+        super("micom-read", new String[] { SPEED, SPEED_EVENT, GEAR, PARKING, IGNITION });
         this.context = context;
     }
 

@@ -15,6 +15,7 @@ import org.jsapi.core.SignalState;
 import org.jsapi.core.SourceStatus;
 import org.jsapi.core.Subscription;
 import org.jsapi.core.VehicleApi;
+import org.jsapi.core.RealVehicleAdapter;
 import org.jsapi.integration.ipc.ISignalListener;
 import org.jsapi.integration.ipc.IVehicleApiService;
 import org.jsapi.integration.ipc.VehicleApiClient;
@@ -43,6 +44,13 @@ public final class VehicleApiIntegrationHostTest {
         check(!UnresolvedSurfaceVehicleDataSource.class.isAssignableFrom(
                 NModeAppSurfaceVehicleDataSource.class),
                 "N-mode source no longer uses the generic unresolved placeholder");
+
+        RealVehicleAdapter real = new RealVehicleAdapter();
+        real.registerDomain(new MicomVehicleDataSource(null));
+        check(contains(real.getSignalIds(), MicomVehicleDataSource.SPEED_EVENT),
+                "MICOM speed callback is present in the real adapter signal catalog");
+        equal("micom-read", real.readSignal(MicomVehicleDataSource.SPEED_EVENT).getSourceId(),
+                "MICOM speed callback retains its source ID before a callback arrives");
     }
 
     private static void verifyLocalClient() {

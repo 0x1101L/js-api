@@ -44,6 +44,13 @@ find "$ROOT/prototype/vehicle-api-integration/src/test/java" -name '*.java' -pri
   -classpath "$WORK/classes:$WORK/stubs" -d "$WORK/testclasses" @"$WORK/test-sources.list"
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/stubs:$WORK/testclasses:$SDK_JAR" \
   org.jsapi.integration.VehicleApiIntegrationHostTest
+FAKES="$ROOT/prototype/hscan-diagnostic-broadcast/src/test/fakes"
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
+  -classpath "$WORK/classes" -d "$WORK/testclasses" \
+  "$FAKES/android/content/Intent.java" "$FAKES/android/os/Bundle.java" \
+  "$HERE/test/org/jsapi/tester/FirstTestEvidenceHostTest.java"
+"$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" \
+  org.jsapi.tester.FirstTestEvidenceHostTest
 "$JDK/bin/jar" cf "$WORK/classes.jar" -C "$WORK/classes" .
 JAVA_HOME="$JDK" "$TOOLS/d8" --min-api 17 --lib "$SDK_JAR" --lib "$WORK/compile-only-stubs.jar" \
   --output "$WORK/dex" "$WORK/classes.jar"

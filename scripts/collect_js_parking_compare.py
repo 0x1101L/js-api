@@ -37,7 +37,7 @@ def main():
     jars = sorted(args.sdk_lib.rglob('*.jar'))
     if not jars:
         raise SystemExit('SDK libraries not found')
-    print('Conditional resolution with a comparison framework, not the JS V119 framework.')
+    print('Historical comparison-framework resolution; current HMD5 behavior remains unverified.')
     with tempfile.TemporaryDirectory(prefix='jsapi-parking-compare-') as temp:
         classes = ','.join('L'+BASE+name+';' for name in METHODS)
         command = ['java', '-cp', ':'.join(map(str, jars)), 'com.android.tools.smali.baksmali.Main',

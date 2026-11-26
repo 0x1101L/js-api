@@ -36,7 +36,7 @@ def main():
     print('comparison framework protected-broadcast declarations:', len(names))
     for action in ACTIONS:
         print(f'{action}\t{"present" if action in names else "absent"}')
-    print('Static files only; live properties and JS V119 framework are not established.')
+    print('Static files only; live properties and current HMD5 behavior remain unverified.')
 
 if __name__ == '__main__':
     main()

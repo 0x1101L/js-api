@@ -1,5 +1,13 @@
 # 현재 작업
 
+## 2026-11-26 현행 HMD5 기준 감사 (JA-24)
+
+단일 정적 입력은 `/Users/horyeong/projects/car/hmd5gen-avd/research/avd_lab/oem-system/system.ext4` (SHA-256 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`)이다. SHA-256을 파일에서 다시 계산해 HMD5 프로젝트와 JA-23에 기록된 값을 확인했다. 다른 run 복사본·과거 앱 snapshot·비교 이미지의 자료는 현행 HMD5 ABI나 요구조건의 근거로 사용하지 않는다.
+
+아래의 V119/V141로 시작하는 기존 항목은 해당 시점에 보존한 자료·코드·검사 결과의 출처 이력이다. 현행 HMD5 지원 계약이나 실행 선행조건으로 취급하지 않는다. HMD5 이미지에서 호출·권한·입력이 확인되지 않은 기능은 미확인으로 두며, 라벨을 이유로 구현 경로를 나누거나 검사를 생략하지 않는다. 현재 직접 확인된 정적 호출 범위와 잔여 미확인은 [현행 기준 명세](10_specification/current_hmd5_baseline_2026-11-26.md)에 기록한다.
+
+JA-24 통합 대조 완료: JA-14/16은 과거 실행 결과와 현행 HMD5 미확인을 분리해 두었고, 사용자 자료가 필요한 상태를 In Progress로 유지한다. JA-20~23 및 JA-10/12의 완료 범위도 Paca 상태·현행 입력과 대조했다. API 17 호스트 검사에서 core 58건, ProviderReader 58건, ProviderObserver 15건, 통합 API 926건, Bluetooth widget 6건, 진단 sanitizer 12개 그룹을 통과했고 HSCAN/MICOM lifecycle, HSCAN mux, broadcast, N-mode decoder, TAppService lifecycle의 호스트 대역 검사도 통과했다. MICOM 검사는 `ANDROID_BUILD_TOOLS=/nonexistent`로 실행해 임시 APK 패키징만 건너뛰었다. 새 APK 생성·ADB·설치·실차·송신·권한 우회·AVD 실행 및 port-to-flo 변경은 하지 않았다. 상세 감사와 미확인 경계는 Paca `Overview/JA-24 현행 HMD5 기준 감사` 및 이 문서의 현행 기준 명세를 따른다.
+
 2026년 11월 23일 목표 재설정 기준. 과거에는 후속 조사 234회와 API 17 모듈 8개가 기록되었으나, 이는 새 목표의 완료율이 아니다. 전체 펌웨어 경로 조사 대신 사용자에게 필요한 기능 API와 사용자가 검증할 수 있는 테스트 흐름을 완성한다. 이번 목표 조정은 조사 회차가 아니다.
 
 ## 목표와 범위
@@ -11,7 +19,7 @@
 - 확보한 스냅샷 APK 84개 선언과 선정 ODEX 71개의 특정 차량 API 타입을 목록화했다. 이는 전체 앱 코드 분석 완료가 아니다.
 - HSCAN·MICOM, 차체·공조·N 모드, 차량 설정·진단 저장소, 블루투스·미디어 및 후킹 후보를 정적 조사하고 기능별 근거를 정리했다. JS 자료와 비교 시스템의 근거는 구분한다. [현황판](20_documents/project_status_dashboard.md), [보고서](20_documents/api_access_report_2026-11-21.md)
 - 기록상 작성된 API 17 모듈 8개가 컴파일 검사를 통과했다. 일부 호스트 대역 검사는 실제 장치 동작을 뜻하지 않는다.
-- 최근 231~233회는 비교 시스템 리스너의 등록·전달·해제, 234회는 JS 앱 주차 브레이크 조회 슬롯의 비교 프레임워크를 이용한 조건부 복원이다. 동일 JS 빌드 및 실차 적용은 확인하지 않았다. [회차별 기록](20_documents/investigation_log.md)
+- 과거 231~233회는 비교 시스템 리스너의 등록·전달·해제, 234회는 JS 앱 주차 브레이크 조회 슬롯의 비교 프레임워크를 이용한 조건부 복원이다. 그 기록에서 자료 간 빌드 연결과 실차 적용은 확인되지 않았다. 이는 과거 근거의 범위이며 현재 HMD5 작업의 선행조건이 아니다. [회차별 기록](20_documents/investigation_log.md)
 - 마지막 기록의 ADB 장치 목록은 연결 장치 0대였다. 그 이후 연결 상태 및 실차 API 동작은 확인하지 않았다. [장치 확인](evidence/vehicle_readonly_check_2026-11-22.md)
 
 ## 2026-11-25 JA-5 통합 Vehicle API Tester
@@ -30,11 +38,11 @@ Dashboard의 신호 활용·변환·검증 경험을 [참고 장부](12_logic/da
 
 속도·주행거리 독립 조회를 우선 구현하고 기존 8개 호스트 검사를 순차 실행기로 묶었다. API 17 컴파일·가짜 어댑터 검사와 8개 기존 검사가 통과했다. API 17로 컴파일한 `HscanReadClient`/`HscanReadException`만 담는 재사용 JAR 빌드와 JAR 소비 컴파일 검사를 기존 HSCAN 체크에 연결했다. HSCAN 독립 조회 공개 API의 소비 오류 경계도 보완했다. JS 앱에서 직접 사용하는 순간 연비 `getCurrentFuelEconomy(byte): float`를 확인해 `FuelEconomyUnit`과 `readInstantFuelEconomy`를 HSCAN getter JAR에 추가했다. 속도·거리·순간 연비는 동일 HSCAN getter client 안의 별도 메서드이고, `HscanMuxReader` raw stream 및 진단 broadcast observer와는 별개 모듈/API다. API 17 JAR consumer compile과 fake adapter의 네 단위 전달·실패 분류 검사가 통과했다. 실차 단위/값 검증은 미수행이다. OEM 라이브러리/의존성 누락은 `LIBRARY_UNAVAILABLE`, 메서드/반환 형식 불일치는 `API_MISMATCH`로 전달하며, 숫자가 아닌/null 반환을 호스트 검사한다. API 17 컴파일과 통합 호스트 검사 8개가 통과했다. 이 증거는 앱 런타임이나 실차 동작을 뜻하지 않는다. [HSCAN 읽기 API](prototype/hscan-read/README.md). 별도 시험 APK는 로컬 빌드·서명 검사를 마쳤으며 설치 및 실차 실행은 하지 않았다. 이전 세션에서 ADB 장치 목록 확인 명령을 실행했으나 장치가 없었고, 차량 데이터 조회는 하지 않았다. 새 규칙에 따라 이후 에이전트는 ADB 명령을 실행하지 않는다. [검사 목록·사용자 실행 안내](20_documents/hscan_first_test_2026-11-23.md)
 
-HSCAN 전체 데이터 수신은 별도 미완료다. JS 전용 근거는 앱의 속도·거리·순간 연비 getter와 해당 앱이 전달하는 선택 단위까지이며 raw socket framing, field encoding, socket offset에 대응하는 신호 목록은 미확인이다. 비교 V141 HyundaiB의 hscand/parser에는 특정 record framing/checksum과 차종별 변환이 있으나 내부 parser offset을 socket 위치나 JS 규격으로 볼 수 없다. 따라서 `HscanMuxReader`는 raw stream 청크만 제공하며 decoder·signal model은 구현하지 않았다. 다음 근거는 일치하는 JS firmware/app의 raw-to-parser 경로와 message/profile·field mapping, 또는 firmware 식별 및 기대값 출처가 함께 제공된 사용자 capture다. [근거와 경계](prototype/hscan-mux-read/README.md). 시험 앱의 256바이트 단일 수신은 이 API와 별도이며, 실차 소켓 접근은 미검증이다. 2026-11-23 재실행에서 HSCAN mux API 17/fake socket 검사와 HSCAN JAR 소비 API 17/fake adapter 검사가 모두 통과했다. 이는 비교 코드나 실차 동작을 증명하지 않는다.
+HSCAN 전체 데이터 수신은 별도 미완료다. 과거 JS 앱 자료에서 확인된 범위는 속도·거리·순간 연비 getter와 해당 앱이 전달하는 선택 단위까지이며 raw socket framing, field encoding, socket offset에 대응하는 신호 목록은 미확인이다. 보존된 비교 이미지 parser의 record framing/checksum과 차종별 변환은 해당 이미지의 출처 근거일 뿐 HMD5의 socket 규격이 아니다. 따라서 `HscanMuxReader`는 raw stream 청크만 제공하며 decoder·signal model은 구현하지 않았다. 후속 판단은 HMD5 입력에서 raw-to-parser 경로와 message/profile·field mapping을 직접 확인하거나, 펌웨어 식별 및 기대값 출처가 분리된 사용자 capture로 별도 대조해야 한다. [근거와 경계](prototype/hscan-mux-read/README.md). 시험 앱의 256바이트 단일 수신은 이 API와 별도이며, 실차 소켓 접근은 미검증이다. 2026-11-23 재실행에서 HSCAN mux API 17/fake socket 검사와 HSCAN JAR 소비 API 17/fake adapter 검사가 모두 통과했다. 이는 과거 비교 코드나 실차 동작을 증명하지 않는다.
 
 ## 2026-11-23 MIL 경로와 연료 표시 getter
 
-JS 음악 앱의 MIL 경로는 OEM listener 등록·해제와 상태 객체 조회로 확인됐으며 broadcast 경로로 확인된 것은 아니다. 발췌에 callback 전체 선언과 등록 분기 전체가 없고 일치하는 JS 빌드의 producer·등록 조건도 없어 observer 구현을 보류했다. 다음 최소 근거는 같은 JS 빌드의 callback 전체 signature, 등록·해제 조건, 상태 생산·전달 및 값 계약이다. [판정](prototype/hscan-read/README.md#연료-표시-코드와-mil-listener-경계)
+당시 보존된 음악 앱 자료에서는 MIL 경로가 OEM listener 등록·해제와 상태 객체 조회였으며 broadcast 발신은 확인되지 않았다. 그 자료만으로 callback 전체 선언과 producer·등록 조건은 완전히 정리되지 않았다. 이후 raw 상태 helper는 추가됐지만 현재 HMD5의 호출·권한·입력 계약과 runtime 전달은 미확인이다. 후속 검증은 HMD5 입력의 직접 근거와 출처가 분리된 runtime 표본을 각각 대조한다. [판정](prototype/hscan-read/README.md#연료-표시-코드와-mil-listener-경계)
 
 대체 getter는 JS 앱 raw smali에서 `getFuelDispLvl()I` 호출을 확인해 반환 정수를 변환 없이 전달하는 `readFuelDisplayLevelRaw`로 추가했다. 앱 wrapper의 원격 예외 기본값 13은 이 클라이언트의 호출 실패와 구분한다. 숫자의 실제 의미·신선도 및 일반 앱 접근은 미확인이다. [근거](evidence/hscan_fuel_display_2026-11-22.md)
 
@@ -56,19 +64,19 @@ JS V119 텔레매틱스 앱의 OEM 직접 호출 `getLowFuelWarn()B`를 근거�
 
 ## 2026-11-23 추가 getter 근거 확인 보류
 
-저장소에 보존된 JS HSCAN 직접 호출 발췌에서 이미 노출한 getter 외에 OEM 이름·인자·반환 descriptor가 함께 확인되는 후보는 이번 제한 검색에서 찾지 못했다. 이전 작업의 임시 JS 앱 추출물에는 추가 호출이 있으나 저장소에 보존된 발췌가 아니므로 이번 조건의 근거로 사용하지 않았다. `getVehicleStartStatus`는 비교 구현에서 내부 캐시 갱신이 기록되어 읽기 전용 후보로 취급하지 않았다. 추가 API와 검사는 만들지 않았다. 다음에는 동일 JS V119 출처와 해시가 확인된 OEM 직접 호출 발췌를 프로젝트에 보존하고 부수 동작 근거를 판정한 뒤 구현 여부를 결정한다.
+당시 제한 검색에서는 기존 getter 외에 OEM 이름·인자·반환 descriptor가 함께 확인되는 보존 발췌를 찾지 못했다. 임시 JS 앱 추출물은 보존 근거로 승격하지 않았고, `getVehicleStartStatus`는 비교 구현에서 내부 캐시 갱신이 기록되어 읽기 전용 후보로 취급하지 않았다. 추가 API와 검사는 만들지 않았다. 이 기록은 당시 검색 결과다. 이후 API 판단은 HMD5 입력의 호출·권한·입력 근거를 직접 확인하며, 과거 출처 라벨이나 자산 확보 여부를 공통 작업의 선행조건으로 삼지 않는다.
 
 ## 2026-11-23 JS 앱 원본 재확인 결과
 
-프로젝트의 원본 목록은 JS V119 `/app/HKMC_TAppService.odex` SHA-256 `724a34efe8923dbd6edc0e9fa187ee441427574eb6af043375c7267b5d231cb8`을 기록한다. 같은 해시의 사본은 `/private/tmp/js-api-apk-evidence-20261121/HKMC_TAppService.odex`에 있으나 현재 프로젝트 안에는 원본 ODEX가 없다. 이전 raw smali의 해시는 기존 기록과 일치하고 `getActiveMILOnStatus()I` 직접 호출을 보여주지만, 원본에서의 추출을 재실행하지 않았고 두 파일 모두 임시 위치에 있다. 요청된 프로젝트 내 원본 조건이 충족되지 않아 API 추가와 호스트 검사는 보류한다. [근거와 차단 사유](prototype/hscan-read/README.md#추가-getter-근거-보류)
+당시 원본 목록은 JS V119 `/app/HKMC_TAppService.odex` SHA-256 `724a34efe8923dbd6edc0e9fa187ee441427574eb6af043375c7267b5d231cb8`을 기록했다. 과거 조사 사본 경로(`/private/tmp/js-api-apk-evidence-20261121/HKMC_TAppService.odex`), raw smali 해시, `getActiveMILOnStatus()I` 호출 발췌는 출처 이력으로 보존한다. 추출을 재실행하지 않았고 프로젝트 내 해당 원본을 확인하지 못해 그때는 추가 구현을 보류했다. 이 과거 보존 조건은 현행 기준이 아니다. 현재 HMD5에서 관련 호출·권한·입력은 별도 근거가 없어 미확인이다. [당시 근거와 판정](prototype/hscan-read/README.md#추가-getter-근거-보류)
 
 ## 2026-11-23 지정 ODEX 프로젝트 내부 재검색
 
-`HKMC_TAppService.odex`를 프로젝트 내부에서 숨김·무시 파일까지 파일명으로 검색하고 `find`로 재확인했으나 파일이 없었다. 원본 목록의 예상 SHA-256은 `724a34efe8923dbd6edc0e9fa187ee441427574eb6af043375c7267b5d231cb8`이지만 검증할 프로젝트 내 파일이 없어 실제 파일의 해시 계산·getter 추출·API 구현 및 호스트 검사를 수행하지 못했다. 다음 입력은 해당 해시와 일치하는 JS V119 `/app/HKMC_TAppService.odex` 원본이다. [상세](prototype/hscan-read/README.md#추가-getter-근거-보류)
+당시 프로젝트 안에서 `HKMC_TAppService.odex`를 찾지 못했고, 원본 목록의 예상 SHA-256과 getter 추출·API 구현·호스트 검사를 검증할 프로젝트 내 원본도 없었다. 당시 다음 입력으로 기록한 ODEX 경로와 해시는 출처 이력으로 보존한다. 현행 HMD5에서 같은 기능의 호출·권한·입력은 미확인으로 남는다. [당시 상세](prototype/hscan-read/README.md#추가-getter-근거-보류)
 
 ## 2026-11-23 HSCAN 소비 계약 정리
 
-저장소의 JS V119 텔레매틱스 `HSCanApis` 관련 [주차 브레이크 발췌](evidence/js_parking_brake_app_2026-11-22.md) 한 범위를 점검했다. 어댑터 생성 호출은 있으나 기존 API에 없는 scalar getter의 직접 호출 descriptor는 보존 발췌에서 확인하지 못했다. 추가 추출이나 다른 앱 검색 없이 구현을 보류했다.
+저장소에 보존된 텔레매틱스 `HSCanApis` [주차 브레이크 발췌](evidence/js_parking_brake_app_2026-11-22.md) 한 범위를 당시 점검했다. 어댑터 생성 호출은 있으나 기존 API에 없는 scalar getter의 직접 호출 descriptor는 그 발췌에서 확인하지 못했다. 추가 추출 없이 구현을 보류한 당시 결과이며, HMD5 기준 호출·권한·입력은 현행 기준 명세에 따라 미확인이다.
 
 `HscanReadClient`의 독립 getter 8개와 별도 묶음 `read()`를 확인해 [소비 계약 표](prototype/hscan-read/README.md#현재-소비-계약과-근거-수준)에 각 반환형·JS 앱 근거·실차 미검증 사항과 기존 JAR/fake 검사 범위를 정리했다. 후속 호스트 검증에서는 adapter 클래스와 별도 getter는 로드되지만 요청한 `getGearPosition` 메서드가 없는 경우를 구성했다. `readGearPositionRaw`는 원인 `NoSuchMethodException`을 보존하고 `API_MISMATCH`로 실패했으며, 기존 통합 host 검사 8개가 모두 통과했다. `sh prototype/hscan-read/check.sh`의 API 17 JAR 소비 컴파일과 fake adapter 검사도 통과했다. 이 테스트들은 호스트의 가짜 adapter에 한정되며 OEM 런타임·차량 동작이나 값 의미는 검증하지 않았다. ADB와 차량 접근은 하지 않았다.
 
@@ -118,10 +126,10 @@ JS V119 텔레매틱스 앱의 OEM 직접 호출 `getLowFuelWarn()B`를 근거�
 - ProviderReader의 반환 계약에서 `DENIED`·`ERROR` 상태만으로는 조회 실패 원인을 소비자가 확인할 수 없던 점을 보완했다. `Result.cause`에 조회·행 읽기 예외를 보존하고 cursor 종료 예외는 `closeFailure`로 분리했다. query, row iteration, 권한 거부, close 단독 실패와 query+close 동시 실패를 fake로 확인했다. API 17 소비자 컴파일, provider 및 observer adapter fake 검사가 통과했고 ProviderReader 로직 검사 58개가 통과했다. 현재 코드 기준 통합 host suite 8개도 모두 통과했다. 실제 provider 접근·차량 데이터는 미검증이다. 이번 단위 노력은 API 소비 오류 원인 전달에 직접 한정된다.
 
 1. HSCAN 독립 조회 API의 반환값 단위·최신성, OEM getter의 0/오류 의미는 실차 증거가 생기기 전까지 미확인으로 둔다. 묶음 조회는 동시 표본으로 취급하지 않는다.
-2. JS 일치 빌드의 raw-to-parser 경로와 framing/profile/field mapping 증거나, firmware identity 및 기대값 출처가 있는 사용자 capture가 확보되기 전에는 로컬 원시 API를 raw byte stream으로만 유지한다. OS 연결이 무기한 정지할 때의 자원 누적 한계도 유지한다.
-3. 사용자 별도 요청 전까지 시험 앱과 실차 시험 도구·안내의 추가 준비는 보류한다. 사용자 제출 결과가 생기면 일반 앱 UID의 라이브러리·소켓 접근과 원시 덤프를 조건과 함께 분석한다.
+2. HMD5 정본에서 raw-to-parser 경로와 framing/profile/field mapping을 직접 확인하기 전에는 로컬 원시 API를 raw byte stream으로만 유지한다. 별도 runtime capture는 펌웨어 식별과 기대값 출처를 그 자료에 귀속해 기록하고 HMD5 정적 근거와 섞지 않는다. OS 연결이 무기한 정지할 때의 자원 누적 한계도 유지한다.
+3. JA-18/JA-19의 2026-11-25 임시 등록 시험 APK는 삭제했다. 해당 APK 경로·해시와 설치 안내를 제거했으며, 같은 시험 산출물의 재빌드와 실행 절차 제공은 별도 승인 전까지 보류한다.
 4. 순간 연비의 단위 라벨·실차 환산·0/-1 의미 및 freshness는 미확인으로 유지한다. JS 음악 앱의 MIL callback descriptor와 등록·해제·연료 상태 소비 근거는 보존 발췌에서 확인했고, raw byte observer를 기존 HSCAN API에 구현했다. 생산자 구현·실차 값 의미와 일반 앱 접근은 미확인이다. 저장소에는 실제 소비 앱 프로젝트가 없어 실제 app build/manifest 병합도 남아 있다.
-5. 다음 API 추가는 저장소에 JS 앱 직접 호출 증거가 보존되어 정확한 descriptor와 읽기 전용 호출 경계가 확인될 때 진행한다. RSS helper의 listener 수명주기나 추가 signal mapping은 별도 근거가 생길 때까지 범위에 넣지 않는다.
+5. 다음 API 추가는 HMD5 정본에서 호출·descriptor·권한·입력과 읽기 전용 경계를 직접 확인한 뒤 판단한다. 과거 JS 앱 호출은 출처 이력으로만 보존한다. RSS helper의 listener 수명주기나 추가 signal mapping은 현행 HMD5 근거가 생길 때까지 미확인이다.
 6. 주요 단위마다 목표 이탈률을 재평가한다. 30% 초과 시 중단하고 감시 세션에 인계한다.
 
 ## 이력 보존
@@ -158,16 +166,16 @@ JS V119 텔레매틱스 앱의 OEM 직접 호출 `getLowFuelWarn()B`를 근거�
 
 ## 2026-11-25 JA-11 V119 domain access probes
 
-Climate and NMode sources now bind the exact V119 manifest services and report service/permission/ABI outcomes without assuming unverified getter or Binder contracts. Body checks the preserved `RsaPowerManager$2.onDoorStateChanged(int,int):void` signature but has no external BCM listener path. BT widget times are nullable `Long` and `invisible` is nullable `Boolean`. These are access/signature probes; they do not deliver vehicle values or callbacks.
+Climate and NMode sources probe service candidates found in preserved app manifests and report service/permission/ABI outcomes without assuming unverified getter or Binder contracts. Body checks the preserved `RsaPowerManager$2.onDoorStateChanged(int,int):void` signature but has no verified external BCM listener path. BT widget times are nullable `Long` and `invisible` is nullable `Boolean`. These are historical access/signature probes; they do not deliver vehicle values or callbacks and do not establish an HMD5 contract.
 
 `python3 scripts/checks.py host --output build/results/vehicle-api-host-20261125-ja11-final.json`: 12 checks, 0 failed; integration 911 assertions passed. API 17/Java 7 compilation, Fake scenarios, SDK JAR, Tester/consumer package checks and diagnostic sanitizer passed. Tester APK SHA-256 is `3e5a4bc5d1e7e3b42747b6cafa8a0811e290d0f3f904448e0a0a0e1371d4e37a`; consumer APK SHA-256 is `824021090b8e64749e0cc5ded099e86f71568766fc8776552217a5b1a87b3fbc`; both use signer SHA-256 `7a2fed1d811876c5ee8934fef20a1dded0bc25e07d938a0b8c04683eefb7a41e`. SDK JAR SHA-256 is `81110a2c4db8ecefee5e11961f88e760b2bb47e6ad403e4a53b9f972225f60d2`. No install, Android runtime, ADB, or vehicle check was performed.
 
-Paca JA-11 remains In Progress pending confirmation of actual external service access and callback delivery from a user-run tester session. Next action: the user runs the prepared Tester on the vehicle, then provides its sanitized status-only JSON for analysis; Codex does not run ADB or call the vehicle.
+Paca JA-11 is Done for its domain-specific access/signature probes and then-current host checks. Its child JA-14 remains In Progress for user-provided runtime evidence; that evidence would be a separate source and does not establish the HMD5 static contract. The user-run Tester flow is not performed in this audit, and Codex does not run ADB or call the vehicle.
 
 ## 2026-11-25 JA-12 VehicleControlApi fail-closed adapter
 
-`RealVehicleAdapter` now implements the separate `VehicleControlApi`. Requests without explicit opt-in return `DENIED / OPT_IN_REQUIRED`; opted-in dry-runs return `DRY_RUN` without an OEM call; non-dry-run requests return `UNSUPPORTED / API_MISMATCH` while no JS V119 command ABI is verified. This does not implement a real vehicle-control route.
+`RealVehicleAdapter` now implements the separate `VehicleControlApi`. Requests without explicit opt-in return `DENIED / OPT_IN_REQUIRED`; opted-in dry-runs return `DRY_RUN` without an OEM call; non-dry-run requests return `UNSUPPORTED / API_MISMATCH` while no command ABI is verified. This does not implement a real vehicle-control route. Current HMD5 call, permission, and input evidence remains unverified.
 
 `python3 scripts/checks.py host --output build/results/vehicle-api-host-20261125-ja12-final.json` passed 12 checks, 0 failed. Core API 17 and consumer compilation passed, core Fake checks passed 58 assertions, and integration checks passed 911 assertions. The SDK JAR includes the adapter and request contract classes; SHA-256 is `b8317aca3f16dcf677e3f45e6ff732b7db32b5514153ec131e81ec3aa286bb02`.
 
-Paca `Overview/JA-12 VehicleControlApi 요청 어댑터 진행 결과` records the implementation and limits. Paca subtask JA-15 is Done after the same-build ABI evidence audit; it found that the required V119 framework/OEM assets and additional route/permission evidence are missing. JA-12 remains In Progress pending those inputs or an explicit revision of its completion criteria. Android runtime, permissions, installation and vehicle effects are unverified. No ADB or vehicle call was made.
+Paca `Overview/JA-12 VehicleControlApi 요청 어댑터 진행 결과` records the implementation and limits. Paca JA-15 and JA-12 are Done within their recorded scopes: preserved-candidate ABI audit, fail-closed request contract, and then-current host/API 17 checks. Those results do not verify current HMD5 command ABI, permissions, runtime or vehicle effects. They do not create version-based path or check-skip conditions. No ADB or vehicle call was made.

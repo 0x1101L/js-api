@@ -5,9 +5,10 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 JDK=${JAVA_17_HOME:-"$ROOT/../toolchains/jdk-17.0.21+9/Contents/Home"}
 TOOLS=${ANDROID_BUILD_TOOLS:-"$HOME/Library/Android/sdk/build-tools/35.0.0"}
 mkdir -p "$ROOT/build/tmp"
-TESTER_OUT="$ROOT/build/tmp/hscan-tester-check-$$.apk"
-CONSUMER_OUT="$ROOT/build/tmp/hscan-tester-consumer-check-$$.apk"
-trap 'rm -f "$TESTER_OUT" "$CONSUMER_OUT"' EXIT HUP INT TERM
+WORK=$(mktemp -d "$ROOT/build/tmp/hscan-tester-check.XXXXXXXX")
+trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+TESTER_OUT="$WORK/tester.apk"
+CONSUMER_OUT="$WORK/consumer.apk"
 
 sh "$HERE/build.sh" "$TESTER_OUT" "$CONSUMER_OUT"
 TESTER_CERT=$(JAVA_HOME="$JDK" "$TOOLS/apksigner" verify --print-certs \
@@ -78,6 +79,13 @@ require((min_sdk == "17" or re.search(r"\)0x11(?:\s|$)", min_sdk)) and
         "APK minSdkVersion and targetSdkVersion must both be 17")
 
 if kind == "tester":
+    first_test = [block for block in elements("activity")
+                  if attr(block, "name") in
+                  (".FirstTestActivity", "org.jsapi.tester.FirstTestActivity")]
+    require(len(first_test) == 1, "APK is missing its first-test activity")
+    exported = attr(first_test[0], "exported") or ""
+    require(exported == "false" or re.search(r"\)0x0(?:\s|$)", exported),
+            "First-test activity must be private to the tester")
     permission_name = "org.jsapi.tester.permission.BIND_VEHICLE_API"
     services = [block for block in elements("service")
                 if attr(block, "name") in (".TesterApiService", "org.jsapi.tester.TesterApiService")]

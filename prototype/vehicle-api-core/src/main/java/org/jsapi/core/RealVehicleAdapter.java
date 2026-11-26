@@ -8,7 +8,7 @@ public final class RealVehicleAdapter extends AbstractVehicleAdapter implements 
     }
 
     /**
-     * Keeps the real adapter fail-closed until a JS V119 command ABI is verified.
+     * Keeps the real adapter fail-closed until a vehicle-control ABI is verified in HMD5 evidence.
      * Dry-run validates the request without calling an OEM service.
      */
     public CommandResult request(CommandRequest request) {
@@ -19,6 +19,6 @@ public final class RealVehicleAdapter extends AbstractVehicleAdapter implements 
         }
         if (request.isDryRun()) return CommandResult.dryRun(request.getCommandId());
         return CommandResult.unsupported(request.getCommandId(), "API_MISMATCH",
-                "No verified JS V119 command ABI is available for this request.");
+                "No verified HMD5 vehicle-control ABI is available for this request.");
     }
 }

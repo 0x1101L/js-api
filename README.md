@@ -2,19 +2,25 @@
 
 벨로스터 JS 실차와 해당 내비 펌웨어를 기준으로, Android 4.2.2 / API 17에서 읽기·관찰·동작·수정에 사용할 수 있는 시스템 API와 진입점을 조사하고 작은 검증 가능한 연결 모듈로 정리하는 독립 프로젝트입니다.
 
+## 현행 펌웨어 기준
+
+현재 정적 분석의 단일 입력은 [HMD5 Gen5 OEM system 이미지](10_specification/current_hmd5_baseline_2026-11-26.md) `/Users/horyeong/projects/car/hmd5gen-avd/research/avd_lab/oem-system/system.ext4`이며 SHA-256은 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`입니다. 이 파일은 정적 분석 입력이며 실차 설치본과의 동일성이 확인된 것은 아닙니다. 다른 이미지에서 유래한 코드·해시·로그는 보존된 출처 기록이고 현행 HMD5 ABI/권한 근거가 아닙니다. HMD5에서 직접 확인되지 않은 기능은 미확인으로 남기며, 이전 빌드 표기만으로 코드 실행을 나누거나 검사를 생략하지 않습니다.
+
+현재 HMD5 분석에서 확인한 내비 TBT 및 iAP2/미디어 범위와 접근·표시 한계는 JA-23 기록에 있습니다. HSCAN, MICOM, 공조, 차체, N Custom, Provider, Broadcast, TAppService 및 socket prototype은 현행 HMD5 호출·권한·입력이 확인되기 전까지 검증 후보입니다. 호스트/Fake 검사는 프로젝트 코드만 확인하며 HMD5 runtime이나 실차 동작을 입증하지 않습니다.
+
 ## 통합 SDK와 차량 점검
 
 `vehicle-api-core`와 `vehicle-api-integration`은 기존 API 17 프로토타입과 공조·차체·N모드 앱 표면·미디어/Bluetooth 경로를 공통 `VehicleApi`에 연결합니다. 통합 진단은 다음 12개 source ID의 상태와 신호 상태를 수집합니다.
 
 `hscan-read`, `micom-read`, `provider-read`, `provider-observe`, `hscan-diagnostic-broadcast`, `tappservice-read`, `hscan-mux-read`, `nmode-performance`, `climate-datc`, `body-bcm`, `nmode-app-surface`, `media-bluetooth`.
 
-`climate-datc`와 `nmode-app-surface`는 JS V119 manifest에 선언된 서비스에 명시적으로 바인딩해 일반 앱에서의 접근 상태를 진단합니다. 연결돼도 공개 getter/listener Binder 계약이 확인되지 않으면 차량값을 읽지 않습니다. `body-bcm`은 V119 `RsaPowerManager$2.onDoorStateChanged(int,int):void` callback 서명을 검사하지만 외부 BCM listener 등록 경로는 확인되지 않았습니다. 따라서 이 세 source는 실제 차량 신호를 보장하는 API가 아니라 접근·ABI 진단 경로입니다. 서비스 부재, 권한 거부와 ABI 불일치는 진단 상태로 분리합니다.
+`climate-datc`와 `nmode-app-surface`의 컴포넌트 이름, `body-bcm`의 callback 서명은 과거 분석에서 얻은 probe 후보입니다. 그 구성요소가 HMD5 이미지에 있는지와 외부 접근 권한·계약은 확인되지 않았습니다. 연결·반사 결과만으로 공개 getter, listener 또는 차량값을 주장하지 않으며, 현재 이 source들은 실제 차량 신호를 보장하는 API가 아니라 접근 경계를 표시하는 진단 후보입니다.
 
 `media-bluetooth`의 BTAudio widget 이벤트는 현재 위치·전체 길이를 `Long`, `invisible` extra를 `Boolean`으로 보존합니다. 모든 extra는 선택 값이며 누락된 값은 null로 유지합니다.
 
 `js-api-sdk-api17.jar`는 외부 앱이 API 17 / Java 7 소비자 코드를 컴파일할 때 사용하는 SDK 산출물입니다. `prototype/hscan-tester`는 통합 진단 화면과 `org.jsapi.tester.TesterApiService` 바인딩 호스트를 포함합니다. 별도 consumer 데모는 명시적 컴포넌트로 서비스에 연결해 source 상태와 `hscan.speed` 상태를 조회합니다. 샘플 서비스는 `org.jsapi.tester.permission.BIND_VEHICLE_API` 서명 권한으로 보호되며, 두 APK는 같은 빌드에서 생성한 키 쌍으로 설치해야 합니다.
 
-프로젝트 루트에서 SDK와 tester/consumer APK를 빌드하고 호스트 검사를 실행합니다. SDK JAR 빌드는 표준 결과 파일을 갱신합니다. Tester APK와 검사 결과 JSON에는 기존 파일과 겹치지 않는 새 경로를 사용합니다.
+아래 기본 빌드는 일회용 키를 사용합니다. AOSP 서명 시험본을 만들려면 Paca의 「Tester APK 빌드 서명 및 시험 조건」에 기록된 공개 Android 4.2.2 플랫폼 시험키와 인증서 해시를 대조하고, Tester와 consumer를 같은 키로 V1 서명한 뒤 API 17 기준으로 검증합니다. 서명과 호스트 검사는 HMD5의 실행 또는 ABI 검증과 별개입니다.
 
 ```sh
 sh prototype/vehicle-api-integration/build-sdk.sh build/artifacts/js-api-sdk-api17.jar
@@ -22,7 +28,7 @@ sh prototype/hscan-tester/build.sh build/artifacts/js-api-vehicle-tester-YYYYMMD
 python3 scripts/checks.py host --output build/results/vehicle-api-host-YYYYMMDD-ja8-final.json
 ```
 
-Tester 빌드는 두 번째 인자를 생략하면 tester APK와 같은 디렉터리에 `js-api-vehicle-tester-YYYYMMDD-consumer.apk`를 함께 생성합니다. 매 빌드마다 새 임시 테스트 키를 만들기 때문에 이전 설치를 업데이트하는 서명으로 사용할 수 없습니다. 실차 앱 간 Binder 연결을 확인하려면 같은 실행에서 생성된 두 APK를 설치하고, consumer 앱에서 연결 버튼을 누릅니다. 앱은 신호 값 대신 source 및 신호 상태만 표시합니다. 이전 테스트 빌드가 설치되어 있으면 새 임시 키의 APK로 업데이트할 수 없으므로, 설치 전에 기존 테스트 패키지를 직접 제거해야 합니다.
+Tester 빌드는 두 번째 인자를 생략하면 tester APK와 같은 디렉터리에 `js-api-vehicle-tester-YYYYMMDD-consumer.apk`를 함께 생성합니다. 매 빌드마다 새 임시 테스트 키를 만들기 때문에 이전 설치를 업데이트하는 서명으로 사용할 수 없습니다. 실차 앱 간 Binder 연결을 확인하려면 같은 실행에서 생성된 두 APK를 설치하고, consumer 앱에서 연결 버튼을 누릅니다. 앱은 신호 값 대신 source 및 신호 상태만 표시합니다. 다른 임시 키로 서명한 tester가 이미 설치되어 있으면 업데이트가 거부될 수 있습니다. 기존 tester의 private 진단 파일이 필요하면 먼저 수집하고, 패키지 교체 방법은 사용자가 결정합니다.
 
 차량 사전 점검을 마친 뒤 아래 순서에서 tester APK를 설치합니다. 앱 간 Binder 데모도 확인할 때는 같은 빌드에서 생성된 consumer APK도 설치합니다.
 
@@ -37,7 +43,7 @@ adb -s YOUR_SERIAL install build/artifacts/js-api-vehicle-tester-YYYYMMDD.apk
 adb -s YOUR_SERIAL install build/artifacts/js-api-vehicle-tester-YYYYMMDD-consumer.apk
 ```
 
-consumer APK 설치는 앱 간 Binder 데모를 실행할 때만 필요합니다. 이전 테스트 빌드가 설치되어 있으면 새 임시 키의 APK로 업데이트할 수 없으므로, 설치 전에 기존 테스트 패키지를 직접 제거해야 합니다.
+consumer APK 설치는 앱 간 Binder 데모를 실행할 때만 필요합니다. 다른 임시 키로 서명한 tester가 이미 설치되어 있으면 업데이트가 거부될 수 있습니다. 기존 tester의 private 진단 파일이 필요하면 먼저 수집하고, 패키지 교체 방법은 사용자가 결정합니다.
 
 앱을 열고 정차 상태에서 **전체 차량 API 경로 진단 및 JSON 저장**을 한 번 누릅니다. 화면에 표시된 결과 파일을 수집합니다. 이후 신호 상태가 더 들어온 뒤 새 덤프가 필요하면 **현재 상태 JSON 다시 저장**을 누르고 새로 표시된 파일을 사용합니다.
 
@@ -64,4 +70,4 @@ Dashboard에서 활용 중인 신호와 처리 경험은 [지속 추적 참고 �
 
 차량 설정·진단 provider의 읽기·변경 감시 코드는 [provider 조회](prototype/provider-read/README.md)와 [ContentObserver](prototype/provider-observe/README.md) 프로토타입에 있다. [HSCAN 어댑터](prototype/hscan-read/README.md), [HSCAN 로컬 소켓](prototype/hscan-mux-read/README.md), [MICOM](prototype/micom-read/README.md)은 차량 신호 조회·관찰 후보를 연결한다. [진단 완료·공회전 broadcast](prototype/hscan-diagnostic-broadcast/README.md)와 [텔레매틱스 Binder 읽기](prototype/tappservice-read/README.md)도 API 17 모듈로 정리했다. 각 문서는 호스트 검사와 차량 런타임 검증을 구분한다. 가능한 JS 펌웨어 경로를 계속 조사하며, 검증되지 않은 기능을 불가능하다고 미리 제외하지 않는다.
 
-MICOM의 속도 읽기와 속도·기어·주차 상태 관찰 코드는 [MICOM 읽기 프로토타입](prototype/micom-read/README.md)에 있다. 이 계약은 JS 설정을 포함하지만 기본 제품 빌드가 HyundaiB인 비교 시스템에서 복원했다. compile-only stub은 가능한 접근법 중 하나이며 앱 결과물에 포함하지 않는다. API 17 컴파일은 통과했지만 실차 Binder 접근이나 이벤트 수신은 확인하지 않았다.
+MICOM의 속도 읽기와 속도·기어·주차 상태 관찰 코드는 [MICOM 읽기 프로토타입](prototype/micom-read/README.md)에 있다. 현재 HMD5 이미지에서 이 서비스 계약·권한·입력은 확인되지 않았으므로 구현은 검증 후보로만 다룬다. compile-only stub은 앱 결과물에 포함하지 않으며, API 17 컴파일은 실차 Binder 접근이나 이벤트 수신을 확인하지 않는다.

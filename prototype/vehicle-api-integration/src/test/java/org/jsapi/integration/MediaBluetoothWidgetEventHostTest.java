@@ -2,7 +2,7 @@ package org.jsapi.integration;
 
 import android.os.Parcel;
 
-/** Focused host checks for the JS V119 Bluetooth widget payload wire shape. */
+/** Host checks for a preserved widget-event fixture, not an HMD5 sender contract. */
 public final class MediaBluetoothWidgetEventHostTest {
     private MediaBluetoothWidgetEventHostTest() { }
 

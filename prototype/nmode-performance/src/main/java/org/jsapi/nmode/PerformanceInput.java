@@ -1,7 +1,7 @@
 package org.jsapi.nmode;
 
 /**
- * Input candidates decoded from the JS V119 N mode application.
+ * Input candidates retained from an older app analysis; HMD5 payload semantics are unverified.
  * Values are application inputs, not calibrated vehicle measurements.
  */
 public final class PerformanceInput {

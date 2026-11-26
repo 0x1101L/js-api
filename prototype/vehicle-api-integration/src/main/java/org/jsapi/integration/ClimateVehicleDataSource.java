@@ -9,13 +9,14 @@ import org.jsapi.core.SignalReading;
 import org.jsapi.core.SignalState;
 import org.jsapi.core.SourceStatus;
 
-/** Probes the JS climate service without guessing a ClimateManager Binder contract. */
+/** Probes a historical climate-service candidate without assuming an HMD5 Binder contract. */
 final class ClimateVehicleDataSource extends BaseVehicleDataSource {
     static final String DATC_STATUS = VehicleSignalIds.CLIMATE_DATC_STATUS;
     static final String TEMPERATURES_CHANGED = VehicleSignalIds.CLIMATE_TEMPERATURES_CHANGED;
     static final String DRIVER_TEMPERATURE = VehicleSignalIds.CLIMATE_DRIVER_TEMPERATURE;
     static final String OUTSIDE_TEMPERATURE = VehicleSignalIds.CLIMATE_OUTSIDE_TEMPERATURE;
 
+    // Historical candidate; HMD5 image membership and external access are unverified.
     static final String SERVICE_PACKAGE = "com.hkmc.telematics.service.apps.climate";
     static final String SERVICE_CLASS =
             "com.hkmc.telematics.service.apps.climate.ClimateService";
@@ -54,7 +55,7 @@ final class ClimateVehicleDataSource extends BaseVehicleDataSource {
             started = true;
             binding = true;
             setStatus(SourceStatus.State.INITIALIZING, "BINDING_CLIMATE_SERVICE",
-                    "Binding to the JS V119 climate service to inspect its external surface.");
+                    "Binding to a historical climate-service candidate; HMD5 image presence, permission, and external contract are unverified.");
         }
 
         boolean accepted;
@@ -119,7 +120,7 @@ final class ClimateVehicleDataSource extends BaseVehicleDataSource {
         return state(signalId, SignalState.NOT_RECEIVED,
                 status.getErrorCode() == null ? "BIND_NOT_ATTEMPTED" : status.getErrorCode(),
                 status.getDetail() == null
-                        ? "JS V119 climate values are app-local; no external read contract is verified."
+                        ? "No HMD5 external read contract for climate values is verified."
                         : status.getDetail());
     }
 

@@ -1,5 +1,7 @@
 # HSCAN 읽기 프로토타입
 
+> **HMD5 기준 (2026-11-26):** 이 문서의 getter·callback 설명은 과거 앱/라이브러리 분석 출처를 기록한다. 현재 HMD5 이미지에서 호출 ABI, 권한, 입력과 값 의미가 확인되지 않은 항목은 현행 지원 계약이 아니라 미확인 후보로 유지한다. [현행 기준 명세](../../10_specification/current_hmd5_baseline_2026-11-26.md)
+
 JS 앱 증거에 있는 HSCAN 속도·주행거리·순간 연비 getter와 읽기 전용 상태 값을 대상으로 한 API 17 연결 모듈이다. 동기 adapter getter 여덟 개와 RSS callback 상태 객체에서 `getAbs()Z`, `getTcs()Z`, `getEsp()Z` boolean을 원형 추출하는 helper, MIL callback의 연료 부족·엔진 경고 상태 byte를 관찰하는 API를 제공한다. 대응하는 공유 라이브러리 구현은 JS 제품 설정을 포함한 V141 시스템 추출물에서도 확인했지만, 그 이미지의 기본 빌드 식별자는 HyundaiB라서 JS 실차의 라이브러리와 일치한다고 확인되지는 않았다. adapter getter는 reflection으로 조회하며 RSS helper는 호출자가 이미 받은 상태 객체만 읽는다. MIL observer는 호출자가 얻은 OEM adapter에 리스너를 명시적으로 등록하고 해제한다. 제어, 진단 요청, CAN 신호 쓰기, 파일 저장, 자동 실행은 포함하지 않는다.
 
 `AndroidManifest.xml`은 Android API 17 대상과 `com.hkmc.ext.hcan` 공유 라이브러리 의존성을 적는다. 대상 장치에 이 라이브러리가 없거나 필수 OEM 클래스 의존성을 로드할 수 없는 경우 `LIBRARY_UNAVAILABLE`, HSCAN Binder 서비스가 없으면 `SERVICE_UNAVAILABLE`을 반환한다. 기대한 메서드가 없거나 getter가 숫자가 아닌/null 값을 반환하면 `API_MISMATCH`, getter 호출 중 실패하면 `CALL_FAILED`다. 두 독립 조회는 각자 `HscanReadException`으로 실패를 전달하므로 한 값의 실패가 다른 값 조회를 막지 않는다. 조회 두 건은 한 번의 원자적 표본이 아니므로 값 사이에 갱신 시점 차이가 있을 수 있다. 0 값은 정상값인지 미수신값인지 이 모듈만으로 판정하지 않는다. 묶음 `read()`의 두 getter는 별도 호출이므로 한 원자적 표본이나 동시 시각을 의미하지 않는다. `sampledAtMillis`는 두 호출이 성공해 Snapshot을 만든 호스트 시각이며 개별 차량 신호의 수신 시각이나 신선도를 나타내지 않는다.
@@ -98,9 +100,9 @@ boolean espRaw = hscan.readRssEspRaw(signalStatus);
 
 2026-11-23에 기존 JS V119 스냅샷의 식별된 `/app/HKMC_TAppService.odex`를 확인했다. 프로젝트의 [원본 해시 목록](../../evidence/snapshot_odex_hashes_2026-11-21.tsv)에는 SHA-256 `724a34efe8923dbd6edc0e9fa187ee441427574eb6af043375c7267b5d231cb8`이 기록되어 있다. 현재 프로젝트 내부에는 이 ODEX 원본 파일이 없으며, 같은 해시의 이전 작업 사본은 `/private/tmp/js-api-apk-evidence-20261121/HKMC_TAppService.odex`에 있다. 임시 raw smali `HSCanApis.smali`의 SHA-256은 기존 기록과 일치하는 `acf20a746d2b808bbade1a2464c0dd9ea9a5d584b851354b0313b1d0cd7185bf`이고 그 안에는 앱의 `TM_HSCANAdapter.getActiveMILOnStatus()I` 인자 없는 직접 호출이 있다. 이번에는 원본에서 추출을 재실행해 raw smali의 생성 과정을 검증하지 않았다.
 
-원본 ODEX와 raw 추출물이 현재 프로젝트 밖의 임시 파일이고, 요청된 프로젝트 내 원본 아티팩트에서 직접 확인하는 조건을 충족하지 못해 이 getter를 API에 추가하지 않았다. 다음에는 같은 해시의 JS V119 원본을 프로젝트에서 확보하고 재현 가능한 추출로 호출 및 읽기 경계를 확인한다. 임시 파일의 존재는 지속성을 보장하지 않는다.
+2026-11-23 당시에는 원본 ODEX와 raw 추출물이 프로젝트 밖의 임시 파일이어서 재현 가능한 추출을 확인하지 못했고, 그 이유로 이 getter를 API에 추가하지 않았다. 이 보류는 과거 작업 범위의 판단이다. 현재 HMD5 이미지에서는 해당 호출·권한·입력이 확인되지 않았으며, 과거 특정 앱 버전의 자산 확보를 현행 조사나 공통 점검의 선행조건으로 삼지 않는다. 임시 파일의 존재는 지속성을 보장하지 않는다.
 
-2026-11-23 재확인: 프로젝트 내부를 `HKMC_TAppService.odex` 파일명으로 숨김·무시 파일을 포함해 검색하고 별도 `find`로도 확인했으나 일치 파일이 없었다. 따라서 프로젝트 내 원본의 해시 계산과 getter 추출은 수행할 수 없었고 API 구현도 보류했다. 필요한 입력은 목록에 기록된 SHA-256 `724a34efe8923dbd6edc0e9fa187ee441427574eb6af043375c7267b5d231cb8`과 일치하는 JS V119 `/app/HKMC_TAppService.odex` 원본이다. [원본 목록](../../evidence/snapshot_odex_hashes_2026-11-21.tsv)의 해시는 파일 자체를 이번에 검증한 결과가 아니다.
+2026-11-23 재확인: 프로젝트 내부를 `HKMC_TAppService.odex` 파일명으로 숨김·무시 파일을 포함해 검색하고 별도 `find`로도 확인했으나 일치 파일이 없었다. 따라서 당시에는 프로젝트 내 원본의 해시 계산과 getter 추출을 수행하지 못했고 API 구현도 보류했다. 예상 SHA-256 `724a34efe8923dbd6edc0e9fa187ee441427574eb6af043375c7267b5d231cb8`과 JS V119 `/app/HKMC_TAppService.odex` 경로는 과거 조사 출처로 보존한다. [원본 목록](../../evidence/snapshot_odex_hashes_2026-11-21.tsv)의 해시는 파일 자체를 이번에 검증한 결과가 아니며, 현재 HMD5 호출·권한·입력 계약을 입증하지 않는다.
 
 ## 연료 경고 관련 원값
 
@@ -118,7 +120,7 @@ boolean espRaw = hscan.readRssEspRaw(signalStatus);
 
 `readGearPositionRaw(context)`는 JS V119 텔레매틱스 앱의 `HSCanApis.getGearPosition()I`가 직접 호출하는 OEM `TM_HSCANAdapter.getGearPosition()I`의 정수 결과를 그대로 반환한다. 앱 raw smali 1998–2015행에서 인자 없는 호출과 반환을 확인했다. 해당 추출물 SHA-256은 `acf20a746d2b808bbade1a2464c0dd9ea9a5d584b851354b0313b1d0cd7185bf`이며 원본 ODEX 해시는 [기존 근거](../../evidence/hscan_fuel_display_2026-11-22.md)에 기록되어 있다. OEM 호출 실패는 `HscanReadException`으로 전달한다.
 
-반환 숫자와 실제 P·R·N·D 등의 대응, 오류·미수신 표시, 값의 최신성 및 일반 앱 접근 가능성은 미확인이다. 코드값을 기어 상태나 안전 조건으로 해석하지 않는다. 비교 이미지의 [별도 조사](../../evidence/hscan_gear_access_2026-11-21.txt)는 동일 JS 빌드의 동작 증거가 아니다.
+반환 숫자와 실제 P·R·N·D 등의 대응, 오류·미수신 표시, 값의 최신성 및 일반 앱 접근 가능성은 미확인이다. 코드값을 기어 상태나 안전 조건으로 해석하지 않는다. 비교 이미지의 [별도 조사](../../evidence/hscan_gear_access_2026-11-21.txt)는 보존된 별도 출처의 분석이며 현재 HMD5 입력의 동작 증거가 아니다.
 
 ## 주행 가능 거리 관련 원값
 

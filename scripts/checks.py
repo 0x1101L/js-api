@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 
@@ -20,6 +21,17 @@ PROPS = ('ro.build.version.release', 'ro.build.version.sdk', 'ro.build.fingerpri
 TESTER_PACKAGE = 'org.jsapi.tester'
 DIAGNOSTIC_FORMAT = 'js-api-vehicle-diagnostic-v1'
 DIAGNOSTIC_FILE = re.compile(r'^vehicle-api-diagnostic-([0-9]+)\.json$')
+FIRST_TEST_FORMAT = 'js-api-first-test-evidence-v2'
+LEGACY_FIRST_TEST_FORMAT = 'js-api-first-test-evidence-v1'
+FIRST_TEST_FILE = re.compile(
+    r'vehicle-api-first-test-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}'
+    r'-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json')
+FIRST_TEST_ODOMETER_UNIT = 'km (app label; vehicle unit unverified)'
+LEGACY_FIRST_TEST_AUDIO_STATES = ('playing', 'not_playing', 'widget_hidden')
+FIRST_TEST_PLAYBACK_INTERPRETATIONS = LEGACY_FIRST_TEST_AUDIO_STATES + ('unclassified',)
+FIRST_TEST_RECEIVER_REGISTRATIONS = ('registered', 'registration_failed')
+FIRST_TEST_SESSION_SECONDS = 300
+FIRST_TEST_MAX_ARRIVAL_DETAILS = 120
 EXPECTED_SOURCE_IDS = frozenset((
     'hscan-read', 'micom-read', 'provider-read', 'provider-observe',
     'hscan-diagnostic-broadcast', 'tappservice-read', 'hscan-mux-read',
@@ -186,16 +198,39 @@ def sanitize_diagnostic(raw):
     }
 
 
+def read_tester_run_as(args, name, remote_arguments, timeout):
+    target = [args.adb, '-s', args.serial]
+    command = target + ['exec-out', 'run-as', args.package] + remote_arguments
+    result = execute(name, command, timeout)
+    if result['exit_code'] == 0:
+        return result, False
+
+    remote_command = ' '.join(shlex.quote(value)
+                              for value in ['run-as', args.package] + remote_arguments)
+    fallback = execute(name, target + ['shell', remote_command], timeout)
+    return fallback, True
+
+
+def record_shell_fallback(results, name, result):
+    succeeded = result['exit_code'] == 0
+    results.append({
+        'name': name + '-shell-fallback',
+        'exit_code': result['exit_code'],
+        'stdout': 'Shell run-as fallback succeeded.' if succeeded else '',
+        'stderr': '' if succeeded else 'Could not complete the run-as read via exec-out or shell.',
+    })
+
+
 def collect_tester_dump(args, results):
     if not re.match(r'^[A-Za-z0-9_.]+$', args.package):
         results.append({'name': 'tester-package-check', 'exit_code': 1, 'stdout': '',
                         'stderr': 'The tester package name contains unsupported characters.'})
         return None
-    listing = execute('tester-files', [args.adb, '-s', args.serial, 'exec-out', 'run-as',
-                                      args.package, 'ls', 'files'], 15)
+    listing, listing_fallback = read_tester_run_as(
+        args, 'tester-files', ['ls', 'files'], 15)
+    if listing_fallback:
+        record_shell_fallback(results, 'tester-files', listing)
     if listing['exit_code'] != 0:
-        results.append({'name': 'tester-files', 'exit_code': listing['exit_code'],
-                        'stdout': '', 'stderr': 'Could not list tester files. Confirm the app is installed, debuggable, and was run.'})
         return None
 
     candidates = []
@@ -221,11 +256,11 @@ def collect_tester_dump(args, results):
                         'stderr': 'No diagnostic JSON was found. Open the tester and run its full scan first.'})
         return None
 
-    fetched = execute('tester-diagnostic', [args.adb, '-s', args.serial, 'exec-out', 'run-as',
-                                           args.package, 'cat', 'files/' + filename], 20)
+    fetched, fetch_fallback = read_tester_run_as(
+        args, 'tester-diagnostic', ['cat', 'files/' + filename], 20)
+    if fetch_fallback:
+        record_shell_fallback(results, 'tester-diagnostic', fetched)
     if fetched['exit_code'] != 0:
-        results.append({'name': 'tester-diagnostic', 'exit_code': fetched['exit_code'],
-                        'stdout': '', 'stderr': 'Could not read the selected diagnostic JSON via run-as.'})
         return None
     try:
         safe_dump = sanitize_diagnostic(json.loads(fetched['stdout']))
@@ -238,6 +273,128 @@ def collect_tester_dump(args, results):
                     'stdout': 'Validated 12 integrated sources and %d signal entries; values and raw payloads were omitted.' % len(safe_dump['signals']),
                     'stderr': ''})
     return {'file': filename, 'content': safe_dump}
+
+
+def sanitize_first_test(raw):
+    """Project a first-test result onto fixed fields and enumerated values."""
+    if not isinstance(raw, dict) or raw.get('format') not in (
+            FIRST_TEST_FORMAT, LEGACY_FIRST_TEST_FORMAT):
+        raise ValueError('Unsupported or malformed first-test evidence JSON.')
+    started_at = raw.get('session_started_at_utc_minute')
+    if not isinstance(started_at, str) or not re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z', started_at):
+        raise ValueError('First-test session start must have UTC minute precision.')
+    try:
+        datetime.datetime.strptime(started_at, '%Y-%m-%dT%H:%MZ')
+    except ValueError:
+        raise ValueError('First-test session start must be a valid UTC minute.') from None
+    duration = raw.get('duration_seconds')
+    if type(duration) is not int or not 0 <= duration <= FIRST_TEST_SESSION_SECONDS:
+        raise ValueError('First-test session duration is out of range.')
+    if raw.get('bluetooth_sender') != 'unauthenticated':
+        raise ValueError('First-test evidence must identify the broadcast sender as unauthenticated.')
+
+    odometer = raw.get('odometer')
+    if not isinstance(odometer, dict) or odometer.get('source_id') != 'hscan-read':
+        raise ValueError('First-test odometer must reference the HSCAN read source.')
+    comparison = odometer.get('comparison')
+    access = odometer.get('access_state')
+    if comparison not in ('match', 'mismatch', 'not_comparable') or (
+            not isinstance(access, str) or access not in SIGNAL_STATES | {'NOT_REQUESTED'}):
+        raise ValueError('First-test odometer comparison or access state is invalid.')
+    safe_odometer = {'comparison': comparison, 'source_id': 'hscan-read', 'access_state': access}
+    for name, allowlist in (('value_type', ('Float',)), ('unit', (FIRST_TEST_ODOMETER_UNIT,)),
+                            ('source_state', SOURCE_STATES)):
+        if name in odometer:
+            value = odometer[name]
+            if not isinstance(value, str) or value not in allowlist:
+                raise ValueError('First-test odometer metadata is invalid.')
+            safe_odometer[name] = value
+    if comparison != 'not_comparable' and (
+            access != 'AVAILABLE' or 'value_type' not in safe_odometer
+            or 'unit' not in safe_odometer):
+        raise ValueError('First-test odometer comparison requires a labeled available reading.')
+    if access == 'NOT_REQUESTED' and len(safe_odometer) != 3:
+        raise ValueError('First-test odometer metadata requires a read attempt.')
+
+    safe = {
+        'format': raw['format'],
+        'session_started_at_utc_minute': started_at,
+        'duration_seconds': duration,
+        'bluetooth_sender': 'unauthenticated',
+        'odometer': safe_odometer,
+    }
+    if raw['format'] == LEGACY_FIRST_TEST_FORMAT:
+        # The older report describes deduplicated states. It cannot establish arrival counts.
+        safe['bluetooth_transitions'] = sanitize_first_test_audio(
+            raw.get('bluetooth_transitions'), duration, 'state', LEGACY_FIRST_TEST_AUDIO_STATES)
+        return safe
+
+    arrivals = sanitize_first_test_audio(raw.get('bluetooth_arrivals'), duration,
+                                         'playback_interpretation',
+                                         FIRST_TEST_PLAYBACK_INTERPRETATIONS)
+    count = raw.get('bluetooth_arrival_count')
+    if (type(count) is not int or not 0 <= count <= (1 << 63) - 1
+            or len(arrivals) != min(count, FIRST_TEST_MAX_ARRIVAL_DETAILS)):
+        raise ValueError('First-test Bluetooth arrival count does not match the retained details.')
+    # Early v2 reports did not record the outcome of registration.
+    if 'bluetooth_receiver_registration' in raw:
+        registration = raw['bluetooth_receiver_registration']
+        if registration not in FIRST_TEST_RECEIVER_REGISTRATIONS:
+            raise ValueError('First-test Bluetooth receiver registration result is invalid.')
+        if registration == 'registration_failed' and count != 0:
+            raise ValueError('Failed Bluetooth receiver registration cannot have arrivals.')
+        safe['bluetooth_receiver_registration'] = registration
+    safe['bluetooth_arrival_count'] = count
+    safe['bluetooth_arrivals'] = arrivals
+    return safe
+
+
+def sanitize_first_test_audio(events, duration, interpretation_key, interpretations):
+    if not isinstance(events, list) or len(events) > FIRST_TEST_MAX_ARRIVAL_DETAILS:
+        raise ValueError('First-test Bluetooth event list is malformed or too long.')
+    safe_events = []
+    last_elapsed = 0
+    last_state = None
+    for sequence, item in enumerate(events, 1):
+        if not isinstance(item, dict):
+            raise ValueError('First-test Bluetooth event entry is malformed.')
+        if type(item.get('sequence')) is not int or item['sequence'] != sequence:
+            raise ValueError('First-test Bluetooth events must have consecutive sequence numbers.')
+        elapsed = item.get('elapsed_seconds')
+        if (type(elapsed) is not int or not last_elapsed <= elapsed <= duration
+                or elapsed >= FIRST_TEST_SESSION_SECONDS):
+            raise ValueError('First-test Bluetooth event is outside the ordered session window.')
+        state = item.get(interpretation_key)
+        if state not in interpretations or (interpretation_key == 'state' and state == last_state):
+            raise ValueError('First-test Bluetooth event has an invalid interpretation.')
+        safe_events.append({'sequence': sequence, 'elapsed_seconds': elapsed,
+                            interpretation_key: state})
+        last_elapsed = elapsed
+        last_state = state
+    return safe_events
+
+
+def collect_first_test(args):
+    """Read a single explicitly named result for an explicitly selected target."""
+    filename = args.file
+    if FIRST_TEST_FILE.fullmatch(filename) is None:
+        raise ValueError('Select the exact first-test JSON file name shown by the tester.')
+    target = [args.adb, '-s', args.serial]
+    state = execute('first-test-target', target + ['get-state'], 15)
+    if state['exit_code'] != 0 or state['stdout'].strip() != 'device':
+        raise ValueError('The explicit ADB target is unreachable or unauthorized.')
+    fetched = execute('first-test-evidence', target + [
+        'exec-out', 'run-as', TESTER_PACKAGE, 'cat', 'files/' + filename], 20)
+    if fetched['exit_code'] != 0:
+        raise ValueError('Could not read the selected first-test evidence via run-as.')
+    if len(fetched['stdout']) > 16_384:
+        raise ValueError('The selected first-test evidence file is too large.')
+    try:
+        raw = json.loads(fetched['stdout'])
+    except (ValueError, RecursionError):
+        raise ValueError('The selected first-test evidence is not valid JSON.') from None
+    return sanitize_first_test(raw)
 
 
 def main():
@@ -258,7 +415,26 @@ def main():
                          help='debuggable tester package (default: %(default)s)')
     collect.add_argument('--file', help='exact diagnostic JSON file name shown by the tester; defaults to newest')
     collect.add_argument('--output', required=True)
+    first_test = sub.add_parser('adb-collect-first-test',
+                                help='collect opt-in odometer and Bluetooth evidence')
+    first_test.add_argument('--serial', required=True, help='explicit vehicle ADB serial')
+    first_test.add_argument('--file', required=True, help='exact first-test JSON file name from the tester')
+    first_test.add_argument('--adb', default=os.environ.get('ADB', 'adb'))
+    first_test.add_argument('--output', required=True, help='new, sanitized evidence JSON file')
     args = parser.parse_args()
+    if args.mode == 'adb-collect-first-test':
+        try:
+            result = collect_first_test(args)
+            output = Path(args.output)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with output.open('x', encoding='utf-8') as f:
+                json.dump(result, f, ensure_ascii=False, indent=2)
+                f.write('\n')
+        except (ValueError, OSError) as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        print('Saved %s' % output)
+        return 0
     record = {'format': 'js-api-checks-v1', 'mode': args.mode,
               'started_at': datetime.datetime.now().astimezone().isoformat(),
               'conditions': getattr(args, 'conditions', 'host API 17 compile and fake tests'),
@@ -295,6 +471,8 @@ def main():
                         results.append(execute(name, [args.adb, '-s', args.serial, 'shell'] + command))
                 else:
                     record['diagnostic_dump'] = collect_tester_dump(args, results)
+                    if any(result['name'].endswith('-shell-fallback') for result in results):
+                        record['mode'] = 'adb-collect-shell-fallback'
     record['finished_at'] = datetime.datetime.now().astimezone().isoformat()
     record['interpretation'] = {
         'host': 'Host compilation/fakes do not prove device behavior.',

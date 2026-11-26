@@ -34,7 +34,7 @@ def main():
     jars = sorted(a.sdk_lib.rglob('*.jar'))
     if not jars:
         raise SystemExit('SDK jars not found')
-    print('Conditional deodex uses a comparison framework, not the JS V119 framework.')
+    print('Historical comparison-framework deodex; current HMD5 behavior remains unverified.')
     with tempfile.TemporaryDirectory(prefix='jsapi-unit-compare-') as tmp:
         classes = ','.join('L'+BASE+name+';' for name in METHODS)
         subprocess.run(['java', '-cp', ':'.join(map(str, jars)), 'com.android.tools.smali.baksmali.Main',

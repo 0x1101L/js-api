@@ -1,5 +1,7 @@
 # HSCAN 로컬 소켓 읽기 프로토타입
 
+> **HMD5 기준 (2026-11-26):** 현재 HMD5 이미지에서 이 socket endpoint, 접근 UID/정책, raw 입력 framing은 확인되지 않았다. 과거 비교 이미지의 parser는 출처 이력일 뿐 현재 HMD5 규격이 아니다. 이 모듈은 raw bytes 후보로만 남긴다. [현행 기준](../../10_specification/current_hmd5_baseline_2026-11-26.md)
+
 이 모듈은 `hscand`가 여는 `hscan_mux` 로컬 소켓에 연결해 수신 바이트를 읽는 API 17 후보 구현이다. 출력 스트림이나 쓰기 메서드를 제공하지 않으며, 프레임을 보내거나 차량 기능을 호출하지 않는다. 읽은 바이트는 원시 데이터로 반환한다.
 
 보유한 V141 비교 이미지의 `hscand`는 로컬 서버 두 개를 만들고 서로 다른 접속 처리기를 등록한다. 명령어와 문자열 주소를 대조하면 첫 서버는 `hscan_mux`이며, 접속은 목록에 추가된다. 장치 입력을 누적·검사한 후 분기하는 코드와, 목록을 순회해 각 클라이언트에 버퍼를 쓰는 콜백을 정적으로 연결했다. 소켓의 실제 존재·접속과 수신 데이터는 아직 실차에서 확인하지 않았다. 이 바이너리는 JS 제품 설정을 포함하지만 기본 빌드 식별자가 HyundaiB인 비교 이미지에서 나왔다.
@@ -26,7 +28,7 @@ sh prototype/hscan-mux-read/check.sh
 
 비교 HSCAN parser 문서는 CAN 메시지 인덱스 조회, 기대 길이 검사 및 차종별 parser 분기를 기록한다([비교 parser 발췌](../../evidence/hscan_parser_and_rpm_2026-11-21.txt)). 문서에 적힌 필드 byte 위치는 내부 parser frame의 인덱스이고 raw socket offset이라고 증명되지 않았다. 서로 다른 CAN profile 분기도 있어 JS 차량에서 어느 mapping을 쓰는지 확인되지 않았다. 따라서 여기서는 decoder, frame model, 신호 목록을 추가하지 않으며 CAN 신호 API를 약속하지 않는다.
 
-신호 decoder를 안전하게 추가하려면 일치하는 JS firmware/app 경로에서 socket record boundary, raw record와 parser 입력의 대응, JS가 선택하는 message/profile, 각 field encoding·scale·unit 및 invalid/stale 처리 근거가 필요하다. 또는 firmware identity와 조건, 기대값의 출처가 확인된 사용자 제공 capture가 있어야 이 mapping을 대조할 수 있다. 비교 빌드만으로 이 공백을 채우지 않는다.
+신호 decoder를 추가하려면 현재 HMD5 입력에서 socket record boundary, raw record와 parser 입력의 대응, 선택되는 message/profile, 각 field encoding·scale·unit 및 invalid/stale 처리를 직접 확인해야 한다. 별도 사용자 제공 capture를 이용할 때는 그 실행의 firmware identity·조건과 기대값 출처를 분리해 기록한다. 과거 비교 빌드만으로 HMD5의 mapping을 추정하지 않는다.
 
 ## 연결과 수신 계약 (2026-11-23)
 

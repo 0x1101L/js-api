@@ -7,6 +7,7 @@
   - **구현 및 펌웨어 조사**: Codex (Paca에 등록된 `Todo` 태스크 수행, 코드/문서 수정, 작업 완료 후 Paca 태스크 코멘트 및 상태 갱신)
 
 ## 2. 작업 단위와 방식
+- **현행 펌웨어 기준**: [현행 HMD5 이미지 명세](10_specification/current_hmd5_baseline_2026-11-26.md)에 지정된 이미지를 조사·구현·검증의 단일 기준으로 삼는다. 과거 버전 표기는 출처 이력으로 보존한다. 과거 버전 번호로 실행 경로를 분기하거나 점검을 생략하지 않는다.
 - **도메인 단위 일괄 진행**: 단순 raw getter 1개씩 쪼개서 구현·문서화하는 루프를 금지한다. 도메인(예: 주행/HSCAN, MICOM/점화, 공조/DATC, 차체/BCM, N모드, 미디어/BT, Provider/Broadcast) 단위로 묶어 API 표면을 넓힌다.
 - **통합 인터페이스 + Real/Fake 어댑터**: 모든 차량 신호/제어는 공통 `VehicleApi` 계약 아래에 두고, 실차용 `RealAdapter`와 호스트·AVD·앱 개발용 `FakeAdapter`(Mock/Replay)를 교체 가능하게 구현한다.
 - **기존 자산 참조 허용**: `../dashboard/js`, `../HUD`, `../nav_5gen` 및 프로젝트 내 `@memory`의 검증된 신호·디코딩·실차 경험을 적극 참고하고 재사용한다.

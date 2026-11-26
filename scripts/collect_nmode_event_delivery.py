@@ -17,7 +17,7 @@ def main():
     p.add_argument("service_smali", type=Path, help="Comparison service smali root")
     p.add_argument("api_smali", type=Path, help="Comparison automotive API smali root")
     args = p.parse_args()
-    print("Comparison V141 HyundaiB system; not confirmed identical to JS V119 or the vehicle.")
+    print("Historical comparison-system extraction; current HMD5 and vehicle behavior remain unverified.")
     for name, expected in EXPECTED.items():
         digest = hashlib.sha256((args.framework / name).read_bytes()).hexdigest()
         if digest != expected:

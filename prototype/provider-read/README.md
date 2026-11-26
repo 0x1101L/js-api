@@ -1,5 +1,7 @@
 # 차량 provider 읽기 프로토타입
 
+> **HMD5 기준 (2026-11-26):** URI allowlist는 과거 provider 조사에서 기록한 후보 목록이다. 현재 HMD5 이미지에서 authority·권한·query schema·반환 의미는 확인되지 않았다. allowlist 통과나 host Fake는 접근 권한·차량값을 보장하지 않는다. [현행 기준 명세](../../10_specification/current_hmd5_baseline_2026-11-26.md)
+
 Android 4.2.2/API 17에서 차량 설정·진단 provider를 조회할 수 있는지 나중에 검증하기 위한 라이브러리다. 생성 시에는 아무 작업도 하지 않는다. 앱이 `ProviderReader.query`를 명시적으로 호출해야만 `ContentResolver.query`가 실행된다. 이 디렉터리에는 실행 앱, 자동 실행 서비스, 브로드캐스트 수신기나 기기 연결 기능이 없다.
 
 JS provider DEX의 문자열에서 발견하고 manifest의 `exported="true"` provider authority와 맞는 26개 URI와 별도 matcher로 확인한 주행 부가정보 1개와 Valet 통계 1개를 포함해 28개 후보를 허용한다. 같은 DEX에 있더라도 외부 공개가 확인되지 않은 내부 DB 주소 4개는 허용 목록에서 제외했다. 쿼리 문자열, 경로 추가, 대소문자 변경도 허용하지 않는다. 허용은 provider가 해당 경로를 실제 매칭하거나 조회를 허용한다는 뜻이 아니다. Android 연결부에서도 같은 제한을 검사하며 쓰기 API는 제공하지 않는다. 기존 26개 후보와 manifest permission 표는 [URI 증거표](../../evidence/provider_uri_candidates_2026-11-21.tsv)에 있고, 추가 후보는 아래에 연결했다.
@@ -38,7 +40,7 @@ Android SDK의 `android.jar`는 컴파일용이다. Android 연결부 검사는 
 
 기존 상세 보고서에 있던 [주행 부가정보 조회 후보](../../evidence/js_driving_info_provider_2026-11-22.md)를 2026-11-22에 허용 목록에 추가했다. 실제 접근·데이터는 미확인이다.
 
-주행 부가정보의 초기화가 쓰기 가능한 DB를 여는지는 비교 빌드 프레임워크를 이용한 조건부 복원으로 확인한 후보이다. provider 초기화 시 DB 생성이나 업그레이드가 일어날 가능성이 있으며 JS 동일 빌드와 실차에서는 확인하지 않았다. [근거](../../evidence/js_driving_info_provider_2026-11-22.md#감시-누락과-저장소-초기화-조건--후속-조사-51)
+주행 부가정보의 초기화가 쓰기 가능한 DB를 여는지는 보존된 비교 framework를 이용해 조건부로 복원한 과거 후보이다. provider 초기화 시 DB 생성이나 업그레이드가 일어날 가능성이 있으며 현재 HMD5 입력의 호출·권한·입력 및 실차 동작은 확인되지 않았다. [근거](../../evidence/js_driving_info_provider_2026-11-22.md#감시-누락과-저장소-초기화-조건--후속-조사-51)
 
 ## Valet 통계 조회 후보
 

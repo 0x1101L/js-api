@@ -14,7 +14,7 @@ def main():
     digest = hashlib.sha256(args.odex.read_bytes()).hexdigest()
     if digest != expected:
         raise ValueError("Unexpected comparison automotive-service ODEX")
-    print("Comparison V141 HyundaiB; JS same-build behavior is unverified.")
+    print("Historical comparison-system extraction; current HMD5 and vehicle behavior remain unverified.")
     print(f"automotive-service.odex SHA-256 {digest}")
     specs = {
         "MicomPacketRunner.smali": ("validateMicomPacket(", "handlePacket(", "run()V"),

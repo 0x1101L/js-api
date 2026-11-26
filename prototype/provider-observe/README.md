@@ -1,5 +1,7 @@
 # Provider 변경 감시 프로토타입
 
+> **HMD5 기준 (2026-11-26):** 후보 URI와 observer 생산 경로는 과거 provider 분석에서 유래했다. 현재 HMD5 이미지에서 authority·권한·notify 생산 및 외부 전달은 확인되지 않았으며 HMD5 계약으로 간주하지 않는다. [현행 기준 명세](../../10_specification/current_hmd5_baseline_2026-11-26.md)
+
 Android 4.2.2/API 17의 `ContentObserver`로 provider URI 변경 통지를 받을 수 있는지 시험할 연결 모듈이다. 생성만으로는 observer를 등록하지 않는다. 호출자가 허용 URI 하나를 명시해 등록해야 하고, 닫을 때 등록을 해제한다. 변경 callback만 전달하며 자동 조회·로그·파일 저장은 하지 않는다. callback에서 값이 필요할 때 기존 읽기 전용 [provider 클라이언트](../provider-read/README.md)를 별도로 호출한다.
 
 후보 URI는 [근거표](../../evidence/provider_uri_candidates_2026-11-21.tsv)의 26개와 별도 matcher로 확인한 주행 부가정보와 Valet 통계를 각각 1개씩 포함해 28개로 제한한다. 허용 목록은 provider가 URI를 처리하거나 권한을 허용한다는 뜻이 아니다.
@@ -24,4 +26,4 @@ sh prototype/provider-observe/check.sh
 
 Valet 주소는 읽기 목록과 공유해 감시 대상에도 포함된다. 하위 주소의 실제 알림 전달 및 실차 통지는 확인하지 않았다.
 
-Valet 통계 주소는 행별 insert가 하위 URI로 통지될 수 있어 descendants 등록을 사용한다. base URI의 update/delete 통지도 포함하도록 설계했다. Provider ODEX의 quickened 호출명은 같은 빌드 framework로 복원되지 않았으므로 이 통지 해석과 실차 결과는 정적 후보로 남는다. [근거](../../evidence/js_valetmode_provider_2026-11-22.md#변경-알림과-valet-uri-감시--후속-조사-55)
+Valet 통계 주소는 행별 insert가 하위 URI로 통지될 수 있어 descendants 등록을 사용한다. base URI의 update/delete 통지도 포함하도록 설계했다. 보존된 Provider ODEX의 quickened 호출 target과 현재 HMD5의 알림 생산 경로는 확인되지 않았으므로 이 통지 해석은 과거 정적 후보로 남는다. [근거](../../evidence/js_valetmode_provider_2026-11-22.md#변경-알림과-valet-uri-감시--후속-조사-55)

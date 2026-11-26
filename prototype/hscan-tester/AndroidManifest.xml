@@ -10,6 +10,7 @@
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
     </activity>
+    <activity android:name=".FirstTestActivity" android:exported="false" />
     <service android:name=".TesterApiService" android:exported="true"
         android:permission="org.jsapi.tester.permission.BIND_VEHICLE_API" />
   </application>

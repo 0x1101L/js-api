@@ -36,7 +36,7 @@ def main():
     jars = sorted(a.sdk_lib.rglob('*.jar'))
     if not jars:
         raise SystemExit('SDK jars not found')
-    print('Comparison V141 automotive framework only; not the JS V119 framework.')
+    print('Historical comparison-system extraction; current HMD5 calls, permissions, and runtime remain unverified.')
     with tempfile.TemporaryDirectory(prefix='jsapi-unit-compare-') as tmp:
         classes = ','.join('L'+BASE+name+';' for name in METHODS)
         subprocess.run(['java', '-cp', ':'.join(map(str, jars)), 'com.android.tools.smali.baksmali.Main',

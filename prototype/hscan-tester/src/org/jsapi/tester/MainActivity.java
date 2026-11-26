@@ -38,6 +38,8 @@ public final class MainActivity extends Activity {
         saveButton = new Button(this);
         saveButton.setText("현재 상태 JSON 다시 저장");
         saveButton.setEnabled(false);
+        Button firstTestButton = new Button(this);
+        firstTestButton.setText("첫 실차 시험 · 누적거리 및 Bluetooth 오디오");
         status = new TextView(this);
         status.setText("정차 상태에서 한 번 실행하세요. 값·raw payload는 저장하지 않습니다.\n"
                 + "등록·조회 성공은 실차 값의 의미나 최신성을 증명하지 않습니다.\n");
@@ -46,6 +48,7 @@ public final class MainActivity extends Activity {
         scroll.addView(status);
         layout.addView(scanButton);
         layout.addView(saveButton);
+        layout.addView(firstTestButton);
         layout.addView(scroll);
         setContentView(layout);
 
@@ -54,6 +57,11 @@ public final class MainActivity extends Activity {
         });
         saveButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View view) { saveLatest(); }
+        });
+        firstTestButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View view) {
+                if (!scanning) startActivity(new Intent(MainActivity.this, FirstTestActivity.class));
+            }
         });
         bindApiService();
     }

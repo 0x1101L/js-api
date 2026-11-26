@@ -7,13 +7,14 @@ import org.jsapi.core.SignalReading;
 import org.jsapi.core.SignalState;
 import org.jsapi.core.SourceStatus;
 
-/** Probes the JS V119 door callback while preserving its app-local access boundary. */
+/** Checks a historical door-callback candidate without claiming an HMD5 registration contract. */
 final class BodyVehicleDataSource extends BaseVehicleDataSource {
     static final String DOOR_CALLBACK = VehicleSignalIds.BODY_DOOR_CALLBACK;
     static final String TRUNK_STATE = VehicleSignalIds.BODY_TRUNK_STATE;
     static final String HOOD_STATE = VehicleSignalIds.BODY_HOOD_STATE;
     static final String AIRBAG_RAW = VehicleSignalIds.BODY_AIRBAG_RAW;
 
+    // Historical candidate; HMD5 image membership and external access are unverified.
     private static final String VRM_PACKAGE = "com.hkmc.telematics.apps.Vrm.main";
     private static final String DOOR_CALLBACK_CLASS =
             "com.hkmc.telematics.apps.Vrm.rsa.RsaPowerManager$2";
@@ -39,7 +40,7 @@ final class BodyVehicleDataSource extends BaseVehicleDataSource {
                     "onDoorStateChanged", Integer.TYPE, Integer.TYPE);
             if (doorChanged.getReturnType() != Void.TYPE) {
                 setStatus(SourceStatus.State.UNAVAILABLE, "API_MISMATCH",
-                        "The visible JS V119 door callback has an unexpected return type.");
+                        "The visible candidate door callback has an unexpected return type.");
                 return;
             }
             setStatus(SourceStatus.State.UNAVAILABLE, "SERVICE_UNAVAILABLE",
@@ -50,10 +51,10 @@ final class BodyVehicleDataSource extends BaseVehicleDataSource {
                     "The JS vehicle management application package is not installed or visible.");
         } catch (ClassNotFoundException e) {
             setStatus(SourceStatus.State.UNAVAILABLE, "SERVICE_UNAVAILABLE",
-                    "The JS V119 door callback class is not visible to this app.");
+                    "The candidate door callback class is not visible to this app.");
         } catch (NoSuchMethodException e) {
             setStatus(SourceStatus.State.UNAVAILABLE, "API_MISMATCH",
-                    "The visible JS door callback does not match the recorded V119 signature.");
+                    "The visible candidate door callback does not match the recorded signature.");
         } catch (SecurityException e) {
             setStatus(SourceStatus.State.PERMISSION_DENIED, "PERMISSION_DENIED",
                     "Package code inspection was denied by Android.");
@@ -71,7 +72,7 @@ final class BodyVehicleDataSource extends BaseVehicleDataSource {
         if (TRUNK_STATE.equals(signalId) || HOOD_STATE.equals(signalId)
                 || AIRBAG_RAW.equals(signalId)) {
             return state(signalId, SignalState.UNSUPPORTED, "API_MISMATCH",
-                    "No JS V119 consumer signature for this body signal is recorded.");
+                    "No HMD5 image-backed consumer signature for this body signal is verified.");
         }
         return doorSignal();
     }
