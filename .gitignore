@@ -14,9 +14,11 @@
 *.py[cod]
 .DS_Store
 
-# JA-14 handoff allowlist: guide and approved status-only Tester APK only.
+# Handoff allowlist for the historical JA-14 files and requested HMD5 builds.
 /handoff/*
 !/handoff/
 /handoff/*
 !/handoff/JA-14-OTHER-LAPTOP.md
 !/handoff/js-api-vehicle-tester-20261125-ja11.apk
+!/handoff/js-api-hmd5-tester-aosp-*.apk
+!/handoff/js-api-hmd5-consumer-aosp-*.apk
