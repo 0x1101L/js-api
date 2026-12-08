@@ -21,6 +21,7 @@ mkdir -p "$WORK/classes" "$WORK/stubs" "$WORK/dex" "$WORK/consumer-classes" \
 
 find "$ROOT/prototype/hscan-read/src/compileOnly/java" -name '*.java' -print > "$WORK/stubs.list"
 find "$ROOT/prototype/micom-read/stubs" -name '*.java' -print >> "$WORK/stubs.list"
+find "$ROOT/prototype/vehicle-api-integration/src/compileOnly/java" -name '*.java' -print >> "$WORK/stubs.list"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -d "$WORK/stubs" @"$WORK/stubs.list"
 "$JDK/bin/jar" cf "$WORK/compile-only-stubs.jar" -C "$WORK/stubs" .
@@ -52,6 +53,11 @@ printf '%s\n' \
   -classpath "$WORK/classes:$WORK/stubs" -d "$WORK/testclasses" @"$WORK/test-sources.list"
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
   org.jsapi.integration.VehicleApiIntegrationHostTest
+for test in HscanFrameDecoderTest HscanTelemetryTest PdJsTelemetryTest JsRetainedTelemetryTest \
+    AdditionalTelemetryTest StandaloneTelemetryTest TelemetryInputReplayTest; do
+  "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
+    "org.jsapi.integration.telemetry.$test"
+done
 FAKES="$ROOT/prototype/hscan-diagnostic-broadcast/src/test/fakes"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -classpath "$WORK/classes" -d "$WORK/testclasses" \

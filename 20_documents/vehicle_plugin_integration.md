@@ -1,0 +1,46 @@
+# 앱에서 차량 데이터 플러그인 사용하기
+
+Android 4.2.2 / API 17 앱에서 JS·PD·JSN의 차량 데이터를 같은 인터페이스로 읽고 구독할 수 있다. 다음 명령은 저장소에서 플러그인 JAR를 빌드하고, 그 JAR만 참조하는 외부 앱 예제를 API 17로 컴파일한다.
+
+```sh
+sh prototype/vehicle-api-integration/build-sdk.sh build/artifacts/js-api-plugin-api17.jar --plugin-only
+```
+
+소비 앱은 기기에서 제공하는 OEM 라이브러리와 권한을 사용한다. 예를 들어 MICOM·N모드 경로의 `automotive` 공유 라이브러리 선언은 Tester manifest를 참고한다. 일반 앱에 허용되는 OEM 권한과 차량별 수신 여부는 별도 검증 항목이다. JAR에는 Android framework와 OEM 컴파일 스텁이 포함되지 않는다.
+
+## 차량과 신호 선택
+
+```java
+import org.jsapi.core.SignalReading;
+import org.jsapi.core.Subscription;
+import org.jsapi.integration.plugin.JsApi;
+import org.jsapi.plugin.VehicleSession;
+import org.jsapi.plugin.VehicleType;
+
+VehicleSession.Settings settings = VehicleSession.Settings.profileDefaults(false);
+VehicleSession session = JsApi.open(context, VehicleType.JS_KR, settings);
+Subscription status = session.subscribeStatus(new VehicleSession.StatusListener() {
+    public void onStatus(VehicleSession.Status update) {
+        // update.getMode(), update.getReason()을 앱 상태에 반영한다.
+    }
+});
+Subscription speed = session.subscribeSignal("vehicle.speed", new VehicleSession.SignalListener() {
+    public void onSignal(SignalReading<?> reading) {
+        // getState(), getValue(), getUnit(), getSourceId(), getReceivedAtMillis()를 사용한다.
+    }
+});
+
+// 설정 화면에서 mph를 선택한 경우
+session.updateSettings(settings.withUnit("km/h", "mph"));
+
+// 화면을 떠나거나 소비를 종료할 때
+speed.close();
+status.close();
+session.close();
+```
+
+`JsApi.open`은 지정한 enum과 기기 정보를 비교하고 수집 세션을 시작한다. `NORMAL`은 기본 기기 정보가 일치했다는 뜻이다. 차량별 해석은 점화 ON 확인 후 시작한다. 신호가 읽히는지는 각 신호의 상태로 확인한다. `LIMITED`이면 `getStatus().getReason()`을 확인한다. 제한 모드에서는 원시 수집을 켜거나 차종 독립 조회를 사용할 수 있다.
+
+`getSignal(id)`와 구독 이벤트에서 `getValue() == null`이면 `getState()`로 미지원, 미수신, 만료, 오류 등을 구분한다. 유효한 `0`과 `false`도 있을 수 있다. 필요할 때 `getLastValid(id)`로 마지막 유효 표본을 확인한다. `getBaseSignal(id)`는 표시 단위 변환 전 값을 제공한다. 수신 시각은 `elapsedRealtime()` 기준으로 해석한다.
+
+같은 신호에 유효한 HSCAN 값이 있으면 해당 값을 사용한다. HSCAN 값이 없으면 나머지 출처의 최신 유효값으로 전환하고, HSCAN이 다시 들어오면 복귀한다. Android 세션의 콜백은 별도 단일 작업 스레드에서 전달된다. 앱이 이벤트를 처리하는 속도보다 수신이 빠르면 오래된 미전달 이벤트가 빠질 수 있다. 최신 상태는 조회 API에서 확인하고 화면 갱신은 UI 스레드로 전달한다. 메서드별 인수·반환값·예외는 [API 레퍼런스](vehicle_plugin_reference.md)를 참고한다. 구현과 실차 검증 범위는 [플러그인 전환 계획](../11_plan/plan_2026-12-08_public_plugin.md)을 참고한다.

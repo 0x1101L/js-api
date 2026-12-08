@@ -1,5 +1,7 @@
 # js-api 프로젝트 목표
 
+현재 차량 데이터 라이브러리의 목표와 공통 인터페이스는 [차량 데이터 플러그인 계약](vehicle_plugin.md)에 정의한다. 아래 내용은 기존 벨로스터 JS 조사와 진단 도구에 적용한다.
+
 ## 목적
 
 벨로스터 JS(표준형 5세대, Android 4.2.2 / API 17) 헤드유닛에서 `nemesis` 또는 `hmg-api`와 같이 서드파티 애플리케이션이 활용할 수 있는 **최대한 많은 차량 API(리스너, 브로드캐스트 리시버, 서비스·Binder, provider, property, 파일·소켓, reflection, hook, JNI·native 등)를 총망라하여 통합 프레임워크로 제공**한다.

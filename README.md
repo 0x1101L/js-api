@@ -2,6 +2,10 @@
 
 벨로스터 JS 실차와 해당 내비 펌웨어를 기준으로, Android 4.2.2 / API 17에서 읽기·관찰·동작·수정에 사용할 수 있는 시스템 API와 진입점을 조사하고 작은 검증 가능한 연결 모듈로 정리하는 독립 프로젝트입니다.
 
+## 차량 데이터 플러그인
+
+JS·PD·JSN 선택, 공통 상태와 신호 구독, 최신 원시 스냅샷의 계약은 [플러그인 명세](10_specification/vehicle_plugin.md)에 있다. 처음 연결할 때는 [앱 연동 가이드](20_documents/vehicle_plugin_integration.md), 메서드와 상태를 확인할 때는 [API 레퍼런스](20_documents/vehicle_plugin_reference.md), Tester에서 입력을 확인할 때는 [디버깅 가이드](20_documents/vehicle_plugin_debugging.md)를 참고한다.
+
 ## 현행 펌웨어 기준
 
 현재 정적 분석의 단일 입력은 [HMD5 Gen5 OEM system 이미지](10_specification/current_hmd5_baseline_2026-11-26.md) `/Users/horyeong/projects/car/hmd5gen/avd/research/avd_lab/oem-system/system.ext4`이며 SHA-256은 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`입니다. 이 파일은 정적 분석 입력이며 실차 설치본과의 동일성이 확인된 것은 아닙니다. 다른 이미지에서 유래한 코드·해시·로그는 보존된 출처 기록이고 현행 HMD5 ABI/권한 근거가 아닙니다. HMD5에서 직접 확인되지 않은 기능은 미확인으로 남기며, 이전 빌드 표기만으로 코드 실행을 나누거나 검사를 생략하지 않습니다.

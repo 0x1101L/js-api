@@ -1,5 +1,21 @@
 # 현재 작업
 
+## 2026-12-08 차량 데이터 플러그인
+
+- [공통 계약](10_specification/vehicle_plugin.md)과 [전환 계획](11_plan/plan_2026-12-08_public_plugin.md)을 기준으로 진행한다. 차량 enum 선택, 제한 모드, 공통 상태 API, 신호 유효성·만료·HSCAN 우선, 원시 최신값 스냅샷과 테스터의 JSON 저장을 구현했다.
+- Dashboard `78edc0b`의 차량별 HSCAN 및 텔레메트리 로직을 이식했다. Android 브리지는 읽기 전용 HSCAN, BCM 점화, MICOM 속도, N모드, 표시 제한 후보에 연결한다. `NORMAL`은 기기 정보와 선택 프로필의 기본 일치를 가리킨다. 현행 HMD5 권한과 실제 값 수신은 미확인이다.
+- [앱 연동](20_documents/vehicle_plugin_integration.md), [API 레퍼런스](20_documents/vehicle_plugin_reference.md), [테스터 디버깅](20_documents/vehicle_plugin_debugging.md) 문서를 README에 연결했다. 앞으로의 갱신 기준은 [작업 규칙](AGENTS.md#6-앱-개발자-문서)에 둔다.
+- `python3 scripts/checks.py host --output build/results/vehicle-plugin-host-main-05.json`에서 12개 검사 그룹 통과, 실패 0건. API 17 Java 7 소비자 컴파일, 합성 디코더 재생, 세션/Fake, 시험용 APK 패키징과 서명 검사까지 확인했다. 기기 설치와 런타임·실차 검증은 남아 있다.
+
+### 다음 작업
+
+1. 현행 HMD5의 OEM 계약과 접근 권한을 확인하고 사용자용 시험 인계를 준비한다. 기준 커밋, 서명된 APK 식별 정보, 항목별 시험 절차가 준비되면 사용자가 비root ADB로 설치·실행한다. Android 런타임의 연결·권한과 실차 신호 수신·값 의미를 각각 기록한다.
+2. PGS 상태 관찰과 DCT 온도 읽기 요청을 연결한다. 현행 HMD5 계약을 대조하고, DCT 요청은 설정을 켜고 허용 조건을 모두 충족한 경우에만 실행하도록 검증한다.
+3. Dashboard 어댑터에서 차량 enum·설정·상태를 연결한다. 동일 입력에서 기존 경로와 값·단위·만료를 대조하고 전환을 확인한다.
+4. 같은 플러그인에 AVRCP와 위젯 미디어 수신을 연결하고, 확인한 동작과 권한 제약을 연동 문서에 반영한다.
+
+저장소 공개와 첫 배포는 별도 범위다.
+
 ## 2026-11-26 현행 HMD5 기준 감사 (JA-24)
 
 단일 정적 입력은 `/Users/horyeong/projects/car/hmd5gen/avd/research/avd_lab/oem-system/system.ext4` (SHA-256 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`)이다. SHA-256을 파일에서 다시 계산해 HMD5 프로젝트와 JA-23에 기록된 값을 확인했다. 다른 run 복사본·과거 앱 snapshot·비교 이미지의 자료는 현행 HMD5 ABI나 요구조건의 근거로 사용하지 않는다.

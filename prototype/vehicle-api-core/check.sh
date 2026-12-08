@@ -30,3 +30,4 @@ find "$HERE/src/test/java" -name '*.java' -print > "$WORK/test-sources.txt"
 "$JDK_BIN/javac" -source 7 -target 7 -Xlint:-options \
   -classpath "$WORK/vehicle-api-core.jar" -d "$WORK/tests" @"$WORK/test-sources.txt"
 "$JDK_BIN/java" -cp "$WORK/vehicle-api-core.jar:$WORK/tests" org.jsapi.core.VehicleApiCoreTest
+"$JDK_BIN/java" -cp "$WORK/vehicle-api-core.jar:$WORK/tests" org.jsapi.plugin.VehicleSessionTest

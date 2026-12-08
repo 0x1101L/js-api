@@ -32,4 +32,5 @@ if rg -q "^  Class descriptor  : 'Lcom/hkmc/" "$DEX"; then
   exit 1
 fi
 sh "$HERE/build-sdk.sh" "$WORK/js-api-sdk-api17.jar"
+sh "$HERE/build-sdk.sh" "$WORK/js-api-plugin-api17.jar" --plugin-only
 echo 'Vehicle API integration APK compile, package, API 17 manifest, and signature checks passed.'
