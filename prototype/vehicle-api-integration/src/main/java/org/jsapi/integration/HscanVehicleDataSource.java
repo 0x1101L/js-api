@@ -30,6 +30,9 @@ final class HscanVehicleDataSource extends BaseVehicleDataSource {
     private final HscanReadClient client = new HscanReadClient();
     private HscanMilStatusObserver milObserver;
     private boolean started;
+    private boolean starting;
+    private boolean closed;
+    private boolean closing;
     private String milErrorCode;
     private SignalState milErrorState;
 
@@ -39,19 +42,21 @@ final class HscanVehicleDataSource extends BaseVehicleDataSource {
         this.context = context;
     }
 
-    public synchronized void start() {
-        if (started || getStatus().getState() == SourceStatus.State.CLOSED) return;
-        started = true;
+    /** Starts listener setup without holding this source monitor across main-looper dispatch. */
+    public void start() {
+        synchronized (this) {
+            if (started || closed || getStatus().getState() == SourceStatus.State.CLOSED) return;
+            started = true;
+            starting = true;
+        }
         try {
             TM_HSCANAdapter adapter = getDefaultAdapter();
             if (adapter == null) {
-                milErrorCode = "SERVICE_UNAVAILABLE";
-                milErrorState = SignalState.NOT_RECEIVED;
-                setStatus(SourceStatus.State.UNAVAILABLE, "SERVICE_UNAVAILABLE",
-                        "HSCAN adapter is unavailable.");
+                finishStart(SourceStatus.State.UNAVAILABLE, SignalState.NOT_RECEIVED,
+                        "SERVICE_UNAVAILABLE", "HSCAN adapter is unavailable.");
                 return;
             }
-            milObserver = client.observeMilStatusesRaw(adapter, context,
+            HscanMilStatusObserver observer = client.observeMilStatusesRaw(adapter, context,
                     new HscanMilStatusObserver.Callback() {
                         public void onLowFuelStatusRaw(byte value) {
                             publish(SignalReading.available(LOW_FUEL_MIL, Byte.valueOf(value),
@@ -65,17 +70,16 @@ final class HscanVehicleDataSource extends BaseVehicleDataSource {
                                     System.currentTimeMillis()));
                         }
                     });
-            milObserver.start();
-            markReady("HSCAN adapter and MIL listener registration returned.");
+            synchronized (this) { milObserver = observer; }
+            if (!isClosed()) observer.start();
+            finishStart(SourceStatus.State.READY, null, null,
+                    "HSCAN adapter and MIL listener registration returned.");
         } catch (HscanReadException e) {
-            milErrorCode = code(e);
-            milErrorState = hscanState(e);
-            setStatus(sourceState(e), code(e), "HSCAN adapter or listener initialization failed.");
+            finishStart(sourceState(e), hscanState(e), code(e),
+                    "HSCAN adapter or listener initialization failed.");
         } catch (RuntimeException e) {
-            milErrorCode = IntegrationErrors.code(e);
-            milErrorState = IntegrationErrors.signalState(e);
-            setStatus(IntegrationErrors.sourceState(e), IntegrationErrors.code(e),
-                    "HSCAN adapter initialization failed.");
+            finishStart(IntegrationErrors.sourceState(e), IntegrationErrors.signalState(e),
+                    IntegrationErrors.code(e), "HSCAN adapter initialization failed.");
         }
     }
 
@@ -130,17 +134,55 @@ final class HscanVehicleDataSource extends BaseVehicleDataSource {
         }
     }
 
-    public synchronized void close() {
-        if (getStatus().getState() == SourceStatus.State.CLOSED) return;
-        if (milObserver != null) {
-            try { milObserver.close(); }
-            catch (HscanReadException e) {
-                setStatus(SourceStatus.State.ERROR, code(e), "MIL listener unregister failed.");
-                return;
+    public void close() {
+        HscanMilStatusObserver observer;
+        synchronized (this) {
+            if (getStatus().getState() == SourceStatus.State.CLOSED || closing) return;
+            closed = true;
+            if (starting) return;
+            closing = true;
+            observer = milObserver;
+        }
+        finishClose(observer);
+    }
+
+    private void finishStart(SourceStatus.State state, SignalState failureState,
+            String errorCode, String detail) {
+        HscanMilStatusObserver observer;
+        boolean closeAfterStart;
+        synchronized (this) {
+            starting = false;
+            observer = milObserver;
+            closeAfterStart = closed;
+            if (closeAfterStart) {
+                if (!closing) closing = true;
+            } else {
+                milErrorCode = errorCode;
+                milErrorState = failureState;
+                if (state == SourceStatus.State.READY) markReady(detail);
+                else setStatus(state, errorCode, detail);
             }
         }
-        setStatus(SourceStatus.State.CLOSED, null, null);
+        if (closeAfterStart) finishClose(observer);
     }
+
+    private void finishClose(HscanMilStatusObserver observer) {
+        try {
+            if (observer != null) observer.close();
+        } catch (HscanReadException e) {
+            synchronized (this) {
+                closing = false;
+                setStatus(SourceStatus.State.ERROR, code(e), "MIL listener unregister failed.");
+            }
+            return;
+        }
+        synchronized (this) {
+            closing = false;
+            setStatus(SourceStatus.State.CLOSED, null, null);
+        }
+    }
+
+    private synchronized boolean isClosed() { return closed; }
 
     private SignalReading<?> readingFailure(String signalId, Throwable failure) {
         SignalState state = failure instanceof HscanReadException

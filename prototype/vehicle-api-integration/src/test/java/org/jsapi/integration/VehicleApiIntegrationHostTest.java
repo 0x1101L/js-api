@@ -27,6 +27,7 @@ public final class VehicleApiIntegrationHostTest {
 
     public static void main(String[] args) throws Exception {
         verifyDomainSourcesAreSpecificAdapters();
+        checks += HscanVehicleDataSourceHostTest.run();
         verifyLocalClient();
         verifyDashboardBridge();
         verifyBinderWire();

@@ -40,9 +40,17 @@ find "$HERE/consumer/src" -name '*.java' -print > "$WORK/consumer-sources.list"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -classpath "$WORK/classes" -d "$WORK/consumer-classes" @"$WORK/consumer-sources.list"
 find "$ROOT/prototype/vehicle-api-integration/src/test/java" -name '*.java' -print > "$WORK/test-sources.list"
+printf '%s\n' \
+  "$ROOT/prototype/hscan-read/src/test/android/content/Context.java" \
+  "$ROOT/prototype/hscan-read/src/test/android/os/Looper.java" \
+  "$ROOT/prototype/hscan-read/src/test/android/os/Handler.java" \
+  "$ROOT/prototype/hscan-read/src/test/com/hkmc/telematics/hscan/tm_interface/TM_HSCANAdapter.java" \
+  "$ROOT/prototype/hscan-read/src/test/com/hkmc/telematics/hscan/tm_interface/milListener/HSMILStatus.java" \
+  "$ROOT/prototype/hscan-read/src/test/com/hkmc/telematics/hscan/tm_interface/milListener/HSMILListener.java" \
+  >> "$WORK/test-sources.list"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -classpath "$WORK/classes:$WORK/stubs" -d "$WORK/testclasses" @"$WORK/test-sources.list"
-"$JDK/bin/java" -classpath "$WORK/classes:$WORK/stubs:$WORK/testclasses:$SDK_JAR" \
+"$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
   org.jsapi.integration.VehicleApiIntegrationHostTest
 FAKES="$ROOT/prototype/hscan-diagnostic-broadcast/src/test/fakes"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \

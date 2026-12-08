@@ -1,9 +1,12 @@
 package org.jsapi.hscan;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import com.hkmc.telematics.hscan.tm_interface.TM_HSCANAdapter;
 import com.hkmc.telematics.hscan.tm_interface.milListener.HSMILListener;
 import com.hkmc.telematics.hscan.tm_interface.milListener.HSMILStatus;
+import java.util.concurrent.CountDownLatch;
 
 /** Observes the JS app's HSCAN MIL callback and preserves the low-fuel byte code. */
 public final class HscanMilStatusObserver {
@@ -19,7 +22,7 @@ public final class HscanMilStatusObserver {
     private final Context context;
     private final Callback callback;
     private final EngineMilCallback engineMilCallback;
-    private final HSMILListener listener;
+    private HSMILListener listener;
     private boolean starting;
     private boolean started;
     private boolean needsRemoval;
@@ -41,7 +44,10 @@ public final class HscanMilStatusObserver {
         this.context = context;
         this.callback = callback;
         this.engineMilCallback = engineMilCallback;
-        listener = new HSMILListener() {
+    }
+
+    private HSMILListener createListener() {
+        return new HSMILListener() {
             @Override public void onNotiMILStatus(HSMILStatus status) {
                 if (status == null) return;
                 byte value = status.getLowFuelStatus();
@@ -71,7 +77,11 @@ public final class HscanMilStatusObserver {
         };
     }
 
-    /** Starts once. A returning registration call does not establish signal delivery. */
+    /**
+     * Starts once. Listener creation runs synchronously on the main looper because the HMD5
+     * listener creates a default Handler bound to the creating thread. Registration then runs
+     * on the caller thread; a returning registration call does not establish signal delivery.
+     */
     public void start() throws HscanReadException {
         synchronized (this) {
             if (closed) throw new HscanReadException(HscanReadException.Reason.CLIENT_CLOSED, null);
@@ -80,22 +90,42 @@ public final class HscanMilStatusObserver {
                 throw new HscanReadException(HscanReadException.Reason.CALL_FAILED, null);
             }
             starting = true;
-            needsRemoval = true;
         }
         RuntimeException failure = null;
         try {
-            adapter.addMILStatusListener(context, listener);
+            runOnMainLooper(new Runnable() {
+                public void run() {
+                    synchronized (HscanMilStatusObserver.this) {
+                        if (closed) return;
+                        if (listener == null) listener = createListener();
+                    }
+                }
+            });
+            HSMILListener listenerToRegister;
+            synchronized (this) {
+                listenerToRegister = closed ? null : listener;
+                if (listenerToRegister != null) needsRemoval = true;
+            }
+            if (listenerToRegister != null) {
+                adapter.addMILStatusListener(context, listenerToRegister);
+            }
         } catch (RuntimeException e) {
             failure = e;
         }
         boolean cleanup;
+        boolean removeAfterStart;
         synchronized (this) {
             starting = false;
             cleanup = closed || failure != null;
-            if (cleanup) removing = true;
-            else started = true;
+            if (cleanup) {
+                removeAfterStart = needsRemoval;
+                if (removeAfterStart) removing = true;
+            } else {
+                removeAfterStart = false;
+                started = true;
+            }
         }
-        if (cleanup) {
+        if (cleanup && removeAfterStart) {
             try {
                 removeListener();
             } catch (HscanReadException e) {
@@ -139,5 +169,50 @@ public final class HscanMilStatusObserver {
                 removing = false;
             }
         }
+    }
+
+    private static void runOnMainLooper(final Runnable action) {
+        Looper mainLooper = Looper.getMainLooper();
+        if (mainLooper == null) {
+            throw new IllegalStateException("Main looper is unavailable.");
+        }
+        if (Looper.myLooper() == mainLooper) {
+            action.run();
+            return;
+        }
+
+        final CountDownLatch completed = new CountDownLatch(1);
+        final Throwable[] failure = new Throwable[1];
+        Handler handler = new Handler(mainLooper);
+        boolean posted = handler.post(new Runnable() {
+            public void run() {
+                try {
+                    action.run();
+                } catch (RuntimeException e) {
+                    failure[0] = e;
+                } catch (LinkageError e) {
+                    failure[0] = new IllegalStateException("HSCAN listener API is unavailable.", e);
+                } catch (Error e) {
+                    failure[0] = e;
+                } finally {
+                    completed.countDown();
+                }
+            }
+        });
+        if (!posted) throw new IllegalStateException("Main looper rejected HSCAN listener work.");
+        boolean interrupted = false;
+        while (true) {
+            try {
+                completed.await();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        if (failure[0] instanceof RuntimeException) {
+            throw (RuntimeException) failure[0];
+        }
+        if (failure[0] instanceof Error) throw (Error) failure[0];
     }
 }

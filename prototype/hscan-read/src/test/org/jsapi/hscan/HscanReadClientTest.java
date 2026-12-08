@@ -2,6 +2,7 @@ package org.jsapi.hscan;
 import android.content.Context;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import com.hkmc.telematics.hscan.tm_interface.milListener.HSMILListener;
 import com.hkmc.telematics.hscan.tm_interface.RSSListener.HSRSSSignalStatus;
 import com.hkmc.telematics.hscan.tm_interface.TM_HSCANAdapter;
 import com.hkmc.telematics.hscan.tm_interface.milListener.HSMILStatus;
@@ -47,15 +48,19 @@ public final class HscanReadClientTest {
         HscanReadClient client = new HscanReadClient(); Context context = new Context();
         final byte[] observedFuel = new byte[] { 0 };
         final byte[] observedEngineMil = new byte[] { 0 };
+        HSMILListener.constructed = false;
+        HSMILListener.lastConstructedOnMainLooper = false;
         HscanMilStatusObserver observer = client.observeMilStatusesRaw(
                 new TM_HSCANAdapter(), context, new HscanMilStatusObserver.Callback() {
                     public void onLowFuelStatusRaw(byte value) { observedFuel[0] = value; }
                 }, new HscanMilStatusObserver.EngineMilCallback() {
                     public void onEngineMilStatusRaw(byte value) { observedEngineMil[0] = value; }
                 });
+        check(!HSMILListener.constructed);
         check(observer.getLastValueRaw() == null && observer.getLastEngineMilStatusRaw() == null);
         observer.start();
-        check(TM_HSCANAdapter.addMilCalls == 1 && observer.getLastValueRaw() == null);
+        check(TM_HSCANAdapter.addMilCalls == 1 && observer.getLastValueRaw() == null
+                && HSMILListener.lastConstructedOnMainLooper && !TM_HSCANAdapter.addMilOnMainLooper);
         byte[] callbackValues = { Byte.MIN_VALUE, -1, 0, 1, Byte.MAX_VALUE };
         for (byte value : callbackValues) {
             byte engineMilValue = (byte) -value;
@@ -65,7 +70,8 @@ public final class HscanReadClientTest {
                     && observer.getLastEngineMilStatusRaw().byteValue() == engineMilValue);
         }
         observer.close();
-        check(TM_HSCANAdapter.removeMilCalls == 1 && TM_HSCANAdapter.milListener == null);
+        check(TM_HSCANAdapter.removeMilCalls == 1 && TM_HSCANAdapter.milListener == null
+                && !TM_HSCANAdapter.removeMilOnMainLooper);
         try { observer.start(); throw new AssertionError(); }
         catch (HscanReadException e) { check(e.getReason() == HscanReadException.Reason.CLIENT_CLOSED); }
         try {

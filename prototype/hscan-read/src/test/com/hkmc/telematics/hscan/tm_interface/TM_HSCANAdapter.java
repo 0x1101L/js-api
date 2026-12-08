@@ -1,16 +1,32 @@
 package com.hkmc.telematics.hscan.tm_interface;
 import android.content.Context;
+import android.os.Looper;
+import java.util.concurrent.CountDownLatch;
 public class TM_HSCANAdapter {
     public static int addMilCalls;
     public static int removeMilCalls;
     public static boolean failMilAdd;
     public static boolean failMilRemove;
+    public static boolean addMilOnMainLooper;
+    public static boolean removeMilOnMainLooper;
+    public static CountDownLatch addMilEntered;
+    public static CountDownLatch allowMilAdd;
     public static com.hkmc.telematics.hscan.tm_interface.milListener.HSMILListener milListener;
 
     public void addMILStatusListener(android.content.Context context,
             com.hkmc.telematics.hscan.tm_interface.milListener.HSMILListener listener) {
         addMilCalls++;
+        addMilOnMainLooper = Looper.myLooper() == Looper.getMainLooper();
         milListener = listener;
+        if (addMilEntered != null) addMilEntered.countDown();
+        if (allowMilAdd != null) {
+            try {
+                allowMilAdd.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("MIL add interrupted", e);
+            }
+        }
         if (failMilAdd) throw new IllegalStateException("MIL add failed");
     }
 
@@ -18,6 +34,7 @@ public class TM_HSCANAdapter {
             com.hkmc.telematics.hscan.tm_interface.milListener.HSMILListener listener) {
         if (milListener != listener) throw new AssertionError("listener identity changed");
         removeMilCalls++;
+        removeMilOnMainLooper = Looper.myLooper() == Looper.getMainLooper();
         if (failMilRemove) throw new IllegalStateException("MIL remove failed");
         milListener = null;
     }

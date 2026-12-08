@@ -36,6 +36,8 @@ mkdir -p "$WORK/consumer" "$WORK/host"
 echo 'Ignition and speed API consumer compile against API 17: passed'
 "$JDK_BIN/javac" -source 7 -target 7 -Xlint:-options -classpath "$WORK/micom-read.jar:$WORK/hscan-read.jar:$WORK/hscan-signatures.jar:$WORK/consumer" -d "$WORK/host" \
   "$HERE/src/test/android/content/Context.java" \
+  "$PROJECT/prototype/hscan-read/src/test/android/os/Looper.java" \
+  "$PROJECT/prototype/hscan-read/src/test/android/os/Handler.java" \
   "$HERE/src/test/com/hkmc/VehicleInfoManager.java" \
   "$HERE/src/test/com/hkmc/bcm/BCMManager.java" \
   "$HERE/src/test/com/hkmc/bcm/BCMPowerListener.java" \

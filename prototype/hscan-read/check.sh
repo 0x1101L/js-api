@@ -30,6 +30,8 @@ fi
 echo 'Packaged JAR consumer compile against API 17: passed'
 "$JDK_BIN/javac" -source 7 -target 7 -Xlint:-options \
   -classpath "$WORK/hscan-read.jar" -d "$WORK/host" \
+  "$HERE/src/test/android/os/Looper.java" \
+  "$HERE/src/test/android/os/Handler.java" \
   "$HERE/src/test/android/content/Context.java" \
   "$HERE/src/test/com/hkmc/telematics/hscan/tm_interface/RSSListener/HSRSSSignalStatus.java" \
   "$HERE/src/test/com/hkmc/telematics/hscan/tm_interface/milListener/HSMILStatus.java" \
