@@ -2,11 +2,21 @@
 
 ## 2026-11-26 현행 HMD5 기준 감사 (JA-24)
 
-단일 정적 입력은 `/Users/horyeong/projects/car/hmd5gen-avd/research/avd_lab/oem-system/system.ext4` (SHA-256 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`)이다. SHA-256을 파일에서 다시 계산해 HMD5 프로젝트와 JA-23에 기록된 값을 확인했다. 다른 run 복사본·과거 앱 snapshot·비교 이미지의 자료는 현행 HMD5 ABI나 요구조건의 근거로 사용하지 않는다.
+단일 정적 입력은 `/Users/horyeong/projects/car/hmd5gen/avd/research/avd_lab/oem-system/system.ext4` (SHA-256 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`)이다. SHA-256을 파일에서 다시 계산해 HMD5 프로젝트와 JA-23에 기록된 값을 확인했다. 다른 run 복사본·과거 앱 snapshot·비교 이미지의 자료는 현행 HMD5 ABI나 요구조건의 근거로 사용하지 않는다.
 
 아래의 V119/V141로 시작하는 기존 항목은 해당 시점에 보존한 자료·코드·검사 결과의 출처 이력이다. 현행 HMD5 지원 계약이나 실행 선행조건으로 취급하지 않는다. HMD5 이미지에서 호출·권한·입력이 확인되지 않은 기능은 미확인으로 두며, 라벨을 이유로 구현 경로를 나누거나 검사를 생략하지 않는다. 현재 직접 확인된 정적 호출 범위와 잔여 미확인은 [현행 기준 명세](10_specification/current_hmd5_baseline_2026-11-26.md)에 기록한다.
 
 JA-24 통합 대조 완료: JA-14/16은 과거 실행 결과와 현행 HMD5 미확인을 분리해 두었고, 사용자 자료가 필요한 상태를 In Progress로 유지한다. JA-20~23 및 JA-10/12의 완료 범위도 Paca 상태·현행 입력과 대조했다. API 17 호스트 검사에서 core 58건, ProviderReader 58건, ProviderObserver 15건, 통합 API 926건, Bluetooth widget 6건, 진단 sanitizer 12개 그룹을 통과했고 HSCAN/MICOM lifecycle, HSCAN mux, broadcast, N-mode decoder, TAppService lifecycle의 호스트 대역 검사도 통과했다. MICOM 검사는 `ANDROID_BUILD_TOOLS=/nonexistent`로 실행해 임시 APK 패키징만 건너뛰었다. 새 APK 생성·ADB·설치·실차·송신·권한 우회·AVD 실행 및 port-to-flo 변경은 하지 않았다. 상세 감사와 미확인 경계는 Paca `Overview/JA-24 현행 HMD5 기준 감사` 및 이 문서의 현행 기준 명세를 따른다.
+
+## 2026-11-26 JA-16 HSCAN MIL Looper 호스트 후속
+
+Tester `MainActivity.runScan()`이 `vehicleApi.start()`를 Looper 없는 worker thread에서 부르는 코드를 확인했다. HMD5 HSCAN ODEX에서 `HSMILListener`가 no-arg `Handler()`를 만들고 Binder callback을 그 Handler에 전달하는 것을 확인했다. API 17 framework의 Handler는 생성 스레드에 Looper가 없으면 예외를 던진다. 이에 listener 생성만 main Looper로 전달하며, HMD5가 main Looper 호출을 요구한다고 확인되지 않은 adapter 등록·해제는 caller thread에서 실행한다. `HscanVehicleDataSource`는 start/close 경합 중 source monitor를 놓는다. 이는 listener 생성의 Looper 실패를 다루는 구현이다. OEM 서비스 권한과 HMD5 런타임 접근은 미확인이다.
+
+첫 API 17 host suite 실행은 12개 중 `micom-read`만 실패했다. MICOM 호스트 검사에서 재사용하는 HSCAN fake 클래스가 새 `android.os.Looper`/`Handler` 대역을 참조하지만 컴파일 목록에는 해당 파일이 없었다. `prototype/micom-read/check.sh`에 HSCAN Looper 대역을 추가한 뒤 `python3 scripts/checks.py host --output build/results/vehicle-api-host-20261126-ja16-hscan-looper-r2.json`를 재실행해 12 checks, 0 failed를 확인했다. 통합 API 검사는 926 assertions, Tester first-test 검사는 5건, diagnostic sanitizer는 12건을 통과했고 API 17 compile/package/signature checks도 통과했다.
+
+호스트 package checks가 `build/tmp/` 아래에 만든 임시 APK는 검사 종료 시 정리됐다. `handoff/` APK를 생성하지 않았고 ADB·설치·Android runtime·실차 검증도 하지 않았다. JA-16은 Paca에서 In Progress다. JA-18/JA-19 임시 실차 시험 APK의 재빌드와 실행 절차는 별도 승인이 있기 전까지 보류한다.
+
+Worker는 `HscanVehicleDataSourceHostTest`에서 start/close 경합을 확인한다. fake main Looper가 HMD5 기본 Handler의 Looper 요구를 모사해 listener 생성이 준비된 Looper에서 실행되는지 확인하고, adapter 등록·해제가 caller thread에서 실행되는지와 종료 후 source 상태가 `CLOSED`인지 확인한다. HMD5 등록·해제의 main Looper 요구는 확인되지 않았다. r3 결과는 당시 구현의 API 17 컴파일·패키징·manifest·서명 검사를 포함해 보존한다. r4 `python3 scripts/checks.py host --output build/results/vehicle-api-host-20261126-ja16-hscan-looper-worker-r4.json` 실행은 12개 검사 그룹 실패 0건이었다. 코어 58, ProviderReader 58, ProviderObserver 15, 통합 API 935 assertions, first-test 5건, diagnostic sanitizer 12건과 API 17 컴파일·패키징·manifest·서명 검사가 통과했고 `git diff --check`도 통과했다. 검사 임시 APK는 정리됐으며 handoff APK는 만들지 않았다. ADB·설치·Android runtime·실차 검증은 하지 않았다.
 
 2026년 11월 23일 목표 재설정 기준. 과거에는 후속 조사 234회와 API 17 모듈 8개가 기록되었으나, 이는 새 목표의 완료율이 아니다. 전체 펌웨어 경로 조사 대신 사용자에게 필요한 기능 API와 사용자가 검증할 수 있는 테스트 흐름을 완성한다. 이번 목표 조정은 조사 회차가 아니다.
 

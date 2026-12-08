@@ -4,7 +4,7 @@
 
 ## 현행 펌웨어 기준
 
-현재 정적 분석의 단일 입력은 [HMD5 Gen5 OEM system 이미지](10_specification/current_hmd5_baseline_2026-11-26.md) `/Users/horyeong/projects/car/hmd5gen-avd/research/avd_lab/oem-system/system.ext4`이며 SHA-256은 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`입니다. 이 파일은 정적 분석 입력이며 실차 설치본과의 동일성이 확인된 것은 아닙니다. 다른 이미지에서 유래한 코드·해시·로그는 보존된 출처 기록이고 현행 HMD5 ABI/권한 근거가 아닙니다. HMD5에서 직접 확인되지 않은 기능은 미확인으로 남기며, 이전 빌드 표기만으로 코드 실행을 나누거나 검사를 생략하지 않습니다.
+현재 정적 분석의 단일 입력은 [HMD5 Gen5 OEM system 이미지](10_specification/current_hmd5_baseline_2026-11-26.md) `/Users/horyeong/projects/car/hmd5gen/avd/research/avd_lab/oem-system/system.ext4`이며 SHA-256은 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`입니다. 이 파일은 정적 분석 입력이며 실차 설치본과의 동일성이 확인된 것은 아닙니다. 다른 이미지에서 유래한 코드·해시·로그는 보존된 출처 기록이고 현행 HMD5 ABI/권한 근거가 아닙니다. HMD5에서 직접 확인되지 않은 기능은 미확인으로 남기며, 이전 빌드 표기만으로 코드 실행을 나누거나 검사를 생략하지 않습니다.
 
 현재 HMD5 분석에서 확인한 내비 TBT 및 iAP2/미디어 범위와 접근·표시 한계는 JA-23 기록에 있습니다. HSCAN, MICOM, 공조, 차체, N Custom, Provider, Broadcast, TAppService 및 socket prototype은 현행 HMD5 호출·권한·입력이 확인되기 전까지 검증 후보입니다. 호스트/Fake 검사는 프로젝트 코드만 확인하며 HMD5 runtime이나 실차 동작을 입증하지 않습니다.
 
