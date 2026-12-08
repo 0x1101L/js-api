@@ -1,6 +1,6 @@
 > **2026-11-23 현재 목표 갱신:** 아래 25%는 과거 12개 관리 항목의 이력이며 현재 목표의 완료율이 아니다. 속도·주행거리 첫 기능과 검사·실차 준비 현황은 [첫 기능 현황](hscan_first_test_2026-11-23.md)과 [현재 작업](../todo.md)을 따른다.
 
-> **2026-11-26 현행 기준:** 프로젝트의 단일 정적 system 입력은 HMD5 이미지 `/Users/horyeong/projects/car/hmd5gen-avd/research/avd_lab/oem-system/system.ext4` (SHA-256 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`)이다. 아래 11월 22일 현황·관리 지표·다음 작업은 그 날짜의 역사적 스냅샷이며 현재 진행률이나 운영 조건이 아니다. 과거 펌웨어 근거와 프로토타입 상태는 HMD5 호출·권한·실차 호환성을 확정하지 않는다. 과거의 “동일 JS 빌드” 확인 요구도 현재 선행조건이 아니다. 세부 감사와 현재 남은 항목은 [JA-24 HMD5 기준 명세](../10_specification/current_hmd5_baseline_2026-11-26.md)와 Paca JA-24를 따른다.
+> **2026-11-26 현행 기준:** 프로젝트의 단일 정적 system 입력은 HMD5 이미지 `/Users/horyeong/projects/car/hmd5gen/avd/research/avd_lab/oem-system/system.ext4` (SHA-256 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`)이다. 아래 11월 22일 현황·관리 지표·다음 작업은 그 날짜의 역사적 스냅샷이며 현재 진행률이나 운영 조건이 아니다. 과거 펌웨어 근거와 프로토타입 상태는 HMD5 호출·권한·실차 호환성을 확정하지 않는다. 과거의 “동일 JS 빌드” 확인 요구도 현재 선행조건이 아니다. 세부 감사와 현재 남은 항목은 [JA-24 HMD5 기준 명세](../10_specification/current_hmd5_baseline_2026-11-26.md)와 Paca JA-24를 따른다.
 
 # JS API 프로젝트 현황판
 

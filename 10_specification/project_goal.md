@@ -11,7 +11,7 @@
 ## 대상과 기준
 
 - 차량은 사용자가 보유한 2018 Veloster JS 실차다.
-- 현행 정적 펌웨어 기준은 [HMD5 Gen5 OEM system 입력](current_hmd5_baseline_2026-11-26.md) 하나다: `/Users/horyeong/projects/car/hmd5gen-avd/research/avd_lab/oem-system/system.ext4`, SHA-256 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`. 이는 정적 분석 입력이며 실차 설치본과의 동일성을 뜻하지 않는다.
+- 현행 정적 펌웨어 기준은 [HMD5 Gen5 OEM system 입력](current_hmd5_baseline_2026-11-26.md) 하나다: `/Users/horyeong/projects/car/hmd5gen/avd/research/avd_lab/oem-system/system.ext4`, SHA-256 `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda`. 이는 정적 분석 입력이며 실차 설치본과의 동일성을 뜻하지 않는다.
 - 대상 차량은 사용자가 보유한 2018 Veloster JS다. 차량 모델 정보와 HMD5 system image 분석은 서로 다른 근거로 기록한다.
 - 기본 Android 빌드 기준은 Android 4.2.2 / API 17 / Dalvik / ARMv7이다. 신규 앱은 API 17에서 설치·실행 가능한 것을 우선 목표로 한다.
 - API·호출·권한·입력의 현행 정적 근거는 위 HMD5 이미지에서 직접 확인된 범위에 한정한다. 이미지에서 확인되지 않은 항목은 미확인으로 남긴다.

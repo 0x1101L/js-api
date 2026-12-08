@@ -6,7 +6,7 @@
 
 | 항목 | 확인값 |
 |---|---|
-| HMD5 프로젝트가 가리키는 현재 OEM system 입력 | `/Users/horyeong/projects/car/hmd5gen-avd/research/avd_lab/oem-system/system.ext4` |
+| HMD5 프로젝트가 가리키는 현재 OEM system 입력 | `/Users/horyeong/projects/car/hmd5gen/avd/research/avd_lab/oem-system/system.ext4` |
 | 파일 크기 | 452,984,832 bytes |
 | 재계산 SHA-256 | `b67e593dac04b4102a06d0f8eb2a5208724cf1a90243b7b150e55a0ca67dafda` |
 | 정체성 근거 | HMD5 `research/avd_lab/boot-isolated.sh`의 기본 `SYSTEM_IMAGE` 경로가 이 파일을 가리키고, `research/avd_lab/RESTART.md`는 이 경로를 OEM source로 직접 지칭한다. JA-24가 이 경로 파일의 SHA-256을 다시 계산했다. README/FILE_INVENTORY 및 개별 run 복사본은 정본 경로 선정 근거로 사용하지 않는다. |
