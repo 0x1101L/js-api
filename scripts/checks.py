@@ -11,6 +11,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+MODULE_GROUPS = {'vehicle-api-core': 'library', 'vehicle-api-integration': 'library',
+                 'hscan-tester': 'apps'}
 CHECKS = ('vehicle-api-core', 'hscan-read', 'hscan-mux-read', 'micom-read', 'provider-read',
           'provider-observe', 'hscan-diagnostic-broadcast', 'nmode-performance',
           'tappservice-read', 'vehicle-api-integration', 'hscan-tester',
@@ -448,7 +450,7 @@ def main():
             if name == 'diagnostic-sanitizer':
                 command = [sys.executable, str(ROOT / 'scripts' / 'test_diagnostic_sanitizer.py')]
             else:
-                command = ['sh', str(ROOT / 'prototype' / name / 'check.sh')]
+                command = ['sh', str(ROOT / MODULE_GROUPS.get(name, 'probes') / name / 'check.sh')]
             results.append(execute(name, command, 120))
     else:
         # Do not save the device list or serial: the caller confirms the target explicitly.

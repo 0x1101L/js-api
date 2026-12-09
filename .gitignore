@@ -1,11 +1,13 @@
 # Firmware binaries and analysis evidence stay in the local project workspace.
 /assets/
 /evidence/
-/@memory/
+/@memory
 
 # Generated APKs, build results, and compiler outputs.
 /build/
-/prototype/**/artifacts/
+/library/**/artifacts/
+/apps/**/artifacts/
+/probes/**/artifacts/
 *.idsig
 *.class
 *.jar

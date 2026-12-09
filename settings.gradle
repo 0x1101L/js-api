@@ -1,0 +1,16 @@
+// Standard Android multi-module layout. The authoritative API 17 / Java 7 build and
+// host checks still run through scripts/checks.py and the per-module shell scripts.
+rootProject.name = 'js-api'
+
+include ':library:vehicle-api-core'
+include ':library:vehicle-api-integration'
+include ':apps:hscan-tester'
+include ':apps:hscan-tester-consumer'
+include ':probes:hscan-read'
+include ':probes:hscan-mux-read'
+include ':probes:micom-read'
+include ':probes:provider-read'
+include ':probes:provider-observe'
+include ':probes:hscan-diagnostic-broadcast'
+include ':probes:nmode-performance'
+include ':probes:tappservice-read'
