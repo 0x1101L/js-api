@@ -12,12 +12,41 @@ public final class VehicleApiCoreTest {
     private static int checks;
 
     public static void main(String[] args) {
+        bluetoothMediaContract();
         fakeScenarioAndDumpDriveConsumerApi();
         decodedSamplesPreserveStateAndSourceOrder();
         realAdapterRoutesRegisteredDomains();
         stateStoreSubscriptionIsRemovable();
         controlRequestsRequireOptInAndRealAdapterFailsClosed();
         System.out.println("Vehicle API core checks: " + checks + " passed");
+    }
+
+    private static void bluetoothMediaContract() {
+        byte[] input = new byte[] {1, 2};
+        BluetoothMedia.AlbumArt image = BluetoothMedia.AlbumArt.image(input);
+        input[0] = 9;
+        byte[] output = image.getPng();
+        output[0] = 8;
+        equal(Byte.valueOf((byte) 1), Byte.valueOf(image.getPng()[0]), "art copies input and output");
+        final List<SignalReading<?>> events = new ArrayList<SignalReading<?>>();
+        FakeVehicleAdapter fake = new FakeVehicleAdapter().addSource("bt", BluetoothMedia.SIGNALS);
+        equal(SignalState.NOT_RECEIVED, fake.readSignal(BluetoothMedia.ALBUM_ART).getState(), "waiting before sample");
+        fake.subscribe(BluetoothMedia.ALBUM_ART, new SignalListener() {
+            public void onSignal(SignalReading<?> reading) { events.add(reading); }
+        });
+        fake.start();
+        fake.replay(FakeVehicleAdapter.bluetoothMediaScenario("bt", 100));
+        equal(Integer.valueOf(4), Integer.valueOf(events.size()), "art updates and expiration delivered");
+        equal(BluetoothMedia.AlbumArt.Kind.NONE, ((BluetoothMedia.AlbumArt) events.get(0).getValue()).getKind(), "no art");
+        BluetoothMedia.AlbumArt def = (BluetoothMedia.AlbumArt) events.get(1).getValue();
+        equal(BluetoothMedia.AlbumArt.Kind.DEFAULT, def.getKind(), "default art");
+        equal(Integer.valueOf(1), def.getDefaultImageNum(), "default number");
+        equal(BluetoothMedia.AlbumArt.Kind.IMAGE, ((BluetoothMedia.AlbumArt) events.get(2).getValue()).getKind(), "image art");
+        equal(SignalState.STALE, fake.readSignal(BluetoothMedia.TRACK).getState(), "track expires on disconnect");
+        equal(Boolean.FALSE, fake.readSignal(BluetoothMedia.CONNECTED).getValue(), "latest disconnected");
+        BluetoothMedia.Track partial = new BluetoothMedia.Track("Example", null, null, null);
+        equal(null, partial.artist, "partial metadata");
+        fake.close();
     }
 
     private static void controlRequestsRequireOptInAndRealAdapterFailsClosed() {

@@ -76,6 +76,26 @@ public final class FakeVehicleAdapter extends AbstractVehicleAdapter implements 
         }
     }
 
+    /** Builds a deterministic example; caller registers sourceId with BluetoothMedia.SIGNALS. */
+    public static Scenario bluetoothMediaScenario(String sourceId, long startMillis) {
+        if (startMillis < 0 || startMillis > Long.MAX_VALUE - 10) throw new IllegalArgumentException("invalid time");
+        Scenario s = new Scenario();
+        s.reading(SignalReading.available(BluetoothMedia.CONNECTED, Boolean.TRUE, null, null, sourceId, startMillis));
+        s.reading(SignalReading.available(BluetoothMedia.PLAYBACK_STATE, BluetoothMedia.PlaybackState.PLAYING, null, null, sourceId, startMillis + 1));
+        s.reading(SignalReading.available(BluetoothMedia.TRACK, new BluetoothMedia.Track("Example A", null, null, null), null, null, sourceId, startMillis + 2));
+        s.reading(SignalReading.available(BluetoothMedia.POSITION, Long.valueOf(0), null, "ms", sourceId, startMillis + 2));
+        s.reading(SignalReading.available(BluetoothMedia.ALBUM_ART, BluetoothMedia.AlbumArt.none(), null, null, sourceId, startMillis + 3));
+        s.reading(SignalReading.available(BluetoothMedia.TRACK, new BluetoothMedia.Track("Example B", "Example artist", null, null), null, null, sourceId, startMillis + 4));
+        s.reading(SignalReading.available(BluetoothMedia.ALBUM_ART, BluetoothMedia.AlbumArt.defaultImage(1), null, null, sourceId, startMillis + 5));
+        s.reading(SignalReading.available(BluetoothMedia.ALBUM_ART, BluetoothMedia.AlbumArt.image(fakePng()), null, null, sourceId, startMillis + 6));
+        s.reading(SignalReading.available(BluetoothMedia.PLAYBACK_STATE, BluetoothMedia.PlaybackState.PAUSED, null, null, sourceId, startMillis + 7));
+        s.reading(SignalReading.available(BluetoothMedia.CONNECTED, Boolean.FALSE, null, null, sourceId, startMillis + 8));
+        for (String id : BluetoothMedia.SIGNALS) {
+            if (!BluetoothMedia.CONNECTED.equals(id)) s.reading(SignalReading.unavailable(id, sourceId, startMillis + 9, SignalState.STALE, "DISCONNECTED", "Media connection ended."));
+        }
+        return s;
+    }
+
     /** Replays already-decoded dump records in the order supplied by the caller. */
     public void replayDump(Collection<? extends SignalReading<?>> readings) {
         if (readings == null) throw new IllegalArgumentException("readings must not be null");
@@ -248,5 +268,14 @@ public final class FakeVehicleAdapter extends AbstractVehicleAdapter implements 
             source.remove(signalId, listener);
         }
         public synchronized boolean isClosed() { return closed; }
+    }
+    /** Complete 1x1 transparent PNG used only as fake album art. */
+    private static byte[] fakePng() {
+        int[] v = {0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0x00,0x00,0x00,0x0D,0x49,0x48,0x44,0x52,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x08,0x06,0x00,0x00,0x00,0x1F,0x15,0xC4,0x89,0x00,0x00,0x00,0x0D,0x49,0x44,0x41,0x54,0x78,0x9C,0x63,0x00,0x01,0x00,0x00,0x05,0x00,0x01,0x0D,0x0A,0x2D,0xB4,0x00,0x00,0x00,0x00,0x49,0x45,0x4E,0x44,0xAE,0x42,0x60,0x82};
+        byte[] b = new byte[v.length];
+        for (int i = 0; i < v.length; i++) {
+            b[i] = (byte) v[i];
+        }
+        return b;
     }
 }
