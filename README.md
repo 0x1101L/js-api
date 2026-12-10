@@ -17,7 +17,7 @@ A library and test tooling that lets Android apps read vehicle data from Hyundai
 | Multiple sources per signal | An HSCAN reading wins when valid; otherwise the newest valid reading from another source is used, and HSCAN takes over again when it returns |
 | Unit conversion | km/h↔mph, km↔mi, °C↔°F, psi/bar↔kPa, N·m↔kgf·m/lb·ft, PS↔hp/kW, km/L↔L/100km/mpg. The original receive time is kept when units change at runtime |
 | Raw data for debugging | `getRawSnapshot()` returns the latest raw input per source and kind; `subscribeRaw()` streams raw events. The tester app can save the snapshot as JSON |
-| Real and fake adapters | The same API runs against fake or replayed data on a host, in an emulator or in app development |
+| Real and fake adapters | The same API runs against fake or replayed data on a host or in app development |
 
 The plugin exposes a profile-specific candidate signal list. It includes additional environment, electrical, driver and chassis signals such as ambient temperature, battery state, accelerator pedal, steering and stability-system state, plus `drive.mode` on JS. The [API reference](docs/vehicle_plugin_reference.md#프로필별-신호-목록) lists each session capability by vehicle and separates it from the HSCAN decoder paths. These are library support declarations, not proof of current HMD5 permissions or live delivery; host replay checks do not establish Android runtime or vehicle behavior.
 
@@ -49,7 +49,8 @@ js-api/
 │   ├── vehicle-api-core/          Common API, session, units, fake adapter
 │   └── vehicle-api-integration/   Vehicle profiles, decoders, data-source wiring, SDK build
 ├── apps/
-│   ├── hscan-tester/              Diagnostic app: source/signal status, raw snapshot export
+│   ├── hscan-tester/              Diagnostic app: source/signal status, raw snapshot export,
+│   │                              frame trace recording
 │   └── hscan-tester-consumer/     Sample app that binds to the tester's service
 ├── probes/      Research modules for individual data paths
 │                (hscan-read, hscan-mux-read, micom-read, provider-read, provider-observe,
@@ -59,7 +60,7 @@ js-api/
 └── settings.gradle   Module list (builds currently run through the shell scripts)
 ```
 
-Every module uses the standard Android source layout: `src/main/java`, `src/main/AndroidManifest.xml`, `src/test`, and `src/compileOnly` for OEM class stubs that are never packaged.
+Every module uses the standard Android source layout: `src/main/java`, `src/test` where the module has tests, and `src/compileOnly` for OEM class stubs that are never packaged. Only modules that build an APK (`apps/*`, `probes/hscan-read`, `probes/micom-read`) have `src/main/AndroidManifest.xml`. Modules are checked by their own `check.sh` and built by `build.sh` where one exists; `hscan-tester-consumer` is built and checked by `apps/hscan-tester/build.sh`.
 
 ## Build and check
 

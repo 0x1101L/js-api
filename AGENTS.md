@@ -10,8 +10,8 @@
 ## 2. 작업 단위와 방식
 - **현행 펌웨어 기준**: [현행 HMD5 이미지 명세](@memory/10_specification/current_hmd5_baseline_2026-11-26.md)에 지정된 이미지를 조사·구현·검증의 단일 기준으로 삼는다. 과거 버전 표기는 출처 이력으로 보존한다. 과거 버전 번호로 실행 경로를 분기하거나 점검을 생략하지 않는다.
 - **도메인 단위 일괄 진행**: 단순 raw getter 1개씩 쪼개서 구현·문서화하는 루프를 금지한다. 도메인(예: 주행/HSCAN, MICOM/점화, 공조/DATC, 차체/BCM, N모드, 미디어/BT, Provider/Broadcast) 단위로 묶어 API 표면을 넓힌다.
-- **통합 인터페이스 + Real/Fake 어댑터**: 모든 차량 신호/제어는 공통 `VehicleApi` 계약 아래에 두고, 실차용 `RealAdapter`와 호스트·AVD·앱 개발용 `FakeAdapter`(Mock/Replay)를 교체 가능하게 구현한다.
-- **기존 자산 참조 허용**: `../dashboard/js`, `../HUD`, `../nav_5gen` 및 프로젝트 내 `@memory`의 검증된 신호·디코딩·실차 경험을 적극 참고하고 재사용한다.
+- **통합 인터페이스 + Real/Fake 어댑터**: 모든 차량 신호/제어는 공통 `VehicleApi` 계약 아래에 두고, 실차용 `RealAdapter`와 호스트·앱 개발용 `FakeAdapter`(Mock/Replay)를 교체 가능하게 구현한다.
+- **기존 자산 참조 허용**: `../dashboard/js`, `../HUD`, `../hmd5gen/research`(옛 `nav_5gen`: 펌웨어 원본·추출 이미지) 및 프로젝트 내 `@memory`의 검증된 신호·디코딩·실차 경험을 적극 참고하고 재사용한다.
 
 ## 3. 환경 간 테스트 인계
 - worker와 `@codex` 테스터의 환경은 분리되어 있으므로 로컬 worktree, 임시 파일 또는 구두 설명만으로 소스·테스트 자료를 전달하지 않는다. 테스트에 필요한 변경은 작업 파일만 선별해 커밋하고 원격 저장소에 푸시한 뒤, 테스터가 해당 원격 브랜치를 fetch/pull 받는 Git 경로로 전달한다. 커밋·푸시는 이 프로젝트의 별도 승인 경계를 따른다.
@@ -38,6 +38,6 @@
 
 ## 7. 저장소 구조와 `@memory`
 
-- **소스는 표준 Android 모듈 레이아웃**을 따른다. `library/`(`vehicle-api-core`, `vehicle-api-integration`), `apps/`(`hscan-tester`, `hscan-tester-consumer`), `probes/`(HSCAN·MICOM·Provider 등 조사용 모듈)로 나누고, 각 모듈은 `src/main/{java,AndroidManifest.xml}`, `src/test`, 필요하면 `src/compileOnly`를 쓴다. `settings.gradle`이 모듈 목록을 선언한다. 실제 API 17·Java 7 빌드와 호스트 검사는 `scripts/checks.py`와 모듈별 `check.sh`/`build.sh`가 수행한다.
+- **소스는 표준 Android 모듈 레이아웃**을 따른다. `library/`(`vehicle-api-core`, `vehicle-api-integration`), `apps/`(`hscan-tester`, `hscan-tester-consumer`), `probes/`(HSCAN·MICOM·Provider 등 조사용 모듈)로 나누고, 각 모듈은 `src/main/java`, 시험이 있으면 `src/test`, 필요하면 `src/compileOnly`를 쓰고, APK를 만드는 모듈만 `src/main/AndroidManifest.xml`을 둔다. `settings.gradle`이 모듈 목록을 선언한다. 실제 API 17·Java 7 빌드와 호스트 검사는 `scripts/checks.py`와 모듈별 `check.sh`/`build.sh`가 수행한다.
 - **저장소에는 코드, `docs/`의 앱 개발자 문서 3종, README, 이 규칙만 둔다.** 목표·명세(`10_specification`)·계획(`11_plan`)·근거(`12_logic`)·차량 연구와 원시 실측 자료(`13_research`)·조사 보고서와 로그(`20_documents`)·초안(`01_inbox`)·`todo.md`는 `@memory/`에 둔다. `@memory`는 Google Drive `veloster/veloster-js-api`로 연결한 심볼릭 링크이며 Git에서 제외한다. 새 조사·계획·할 일 기록은 `@memory/`에 쓴다.
 - 앱 개발자 문서의 위치는 `docs/`이다. 위 §6의 문서 갱신 규칙은 그대로 적용한다.

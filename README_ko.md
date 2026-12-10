@@ -17,7 +17,7 @@ Android 앱이 현대 헤드유닛의 차량 데이터를 **하나의 공통 인
 | 신호별 복수 출처 | HSCAN 값이 유효하면 우선하고, 없으면 다른 출처의 최신 유효값을 쓰며, HSCAN이 돌아오면 다시 HSCAN을 씁니다 |
 | 단위 변환 | km/h↔mph, km↔mi, °C↔°F, psi/bar↔kPa, N·m↔kgf·m/lb·ft, PS↔hp/kW, km/L↔L/100km/mpg. 실행 중 단위를 바꿔도 원래 수신 시각을 유지합니다 |
 | 디버깅용 원시 데이터 | `getRawSnapshot()`이 출처·종류별 최신 원시 입력을 반환하고 `subscribeRaw()`로 원시 이벤트를 받습니다. 테스터 앱에서 스냅샷을 JSON으로 저장할 수 있습니다 |
-| Real/Fake 어댑터 | 같은 API를 호스트, 에뮬레이터, 앱 개발 환경의 Fake·Replay 데이터로도 실행합니다 |
+| Real/Fake 어댑터 | 같은 API를 호스트와 앱 개발 환경의 Fake·Replay 데이터로도 실행합니다 |
 
 플러그인 프로필에 정의된 신호: `vehicle.speed`, `vehicle.ignition`, `vehicle.display_restriction`, `vehicle.wheel_speed.{fl,fr,rl,rr}`, `vehicle.acceleration.{longitudinal,lateral}`, `engine.{rpm,throttle,torque,power,boost,oil_temperature,coolant_temperature,intake_temperature}`, `transmission.{gear,selector}`, `tire.pressure.{fl,fr,rl,rr}`, `cluster.{range,average_fuel_economy}`, `hscan.connection`, `nmode.connection`. 차종별 지원 여부는 세션의 지원 목록으로 확인합니다.
 
@@ -49,7 +49,8 @@ js-api/
 │   ├── vehicle-api-core/          공통 API, 세션, 단위, Fake 어댑터
 │   └── vehicle-api-integration/   차종 프로필, 디코더, 데이터 소스 연결, SDK 빌드
 ├── apps/
-│   ├── hscan-tester/              진단 앱: 소스·신호 상태, 원시 스냅샷 내보내기
+│   ├── hscan-tester/              진단 앱: 소스·신호 상태, 원시 스냅샷 내보내기,
+│   │                              프레임 기록
 │   └── hscan-tester-consumer/     테스터 서비스에 연결하는 샘플 앱
 ├── probes/      데이터 경로별 조사 모듈
 │                (hscan-read, hscan-mux-read, micom-read, provider-read, provider-observe,
@@ -59,7 +60,7 @@ js-api/
 └── settings.gradle   모듈 목록 (현재 빌드는 셸 스크립트로 실행)
 ```
 
-모든 모듈은 표준 Android 소스 구조를 따릅니다: `src/main/java`, `src/main/AndroidManifest.xml`, `src/test`, 그리고 패키징하지 않는 OEM 클래스 스텁용 `src/compileOnly`.
+모든 모듈은 표준 Android 소스 구조를 따릅니다: `src/main/java`, 시험이 있으면 `src/test`, 필요하면 패키징하지 않는 OEM 클래스 스텁용 `src/compileOnly`. `src/main/AndroidManifest.xml`은 APK를 만드는 모듈(`apps/*`, `probes/hscan-read`, `probes/micom-read`)에만 있습니다. 각 모듈은 자기 `check.sh`로 검사하고, 있으면 `build.sh`로 빌드합니다. `hscan-tester-consumer`는 `apps/hscan-tester/build.sh`가 함께 빌드·검사합니다.
 
 ## 빌드와 검사
 
