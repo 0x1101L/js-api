@@ -1,6 +1,10 @@
 package org.jsapi.integration.telemetry;
 
-/** Serialized, single-flight JS DCT polling; tick uses monotonic milliseconds. */
+/**
+ * Serialized, single-flight JS DCT polling; tick uses monotonic milliseconds.
+ * Transport calls (Binder transactions on a device) run outside this object's lock, so a reply
+ * delivered on another thread before {@code request} returns cannot deadlock against {@link #tick()}.
+ */
 public final class DctController {
     public interface Clock { long now(); }
     public interface Sink { void onTemperature(String id, Float value, long at); }
@@ -11,7 +15,7 @@ public final class DctController {
     private final DctTransport transport;
     private final Clock clock;
     private final Sink sink;
-    private boolean enabled, registered, waiting, exhausted, closed;
+    private boolean enabled, registered, waiting, exhausted, closed, calling, unregisterPending;
     private long deadline, next;
     private int failures;
     private int generation;
@@ -28,41 +32,88 @@ public final class DctController {
         return type == org.jsapi.plugin.VehicleSession.Settings.TransmissionType.DCT
                 || type == org.jsapi.plugin.VehicleSession.Settings.TransmissionType.AUTO && "DCT".equals(inferredTransmission);
     }
-    public synchronized void setEnabled(boolean value) {
-        if (closed || value == enabled) return;
-        enabled = value;
-        if (!value) {
-            stop();
-            sink.onTemperature(ODD, null, clock.now());
-            sink.onTemperature(EVEN, null, clock.now());
-        } else { failures = 0; exhausted = false; next = clock.now(); }
+    public void setEnabled(boolean value) {
+        setEnabledDeferred(value);
+        flushUnregister();
     }
-    public synchronized void tick() {
-        if (closed || !enabled || exhausted) return;
-        long now = clock.now();
-        if (waiting) {
-            if (now < deadline) return;
-            completeFailure(now);
-            if (exhausted) return;
+    /**
+     * Like {@link #setEnabled(boolean)} but leaves a needed transport unregistration for
+     * {@link #flushUnregister()}, so a caller holding its own lock can unregister after releasing it.
+     */
+    public void setEnabledDeferred(boolean value) {
+        synchronized (this) {
+            if (closed || value == enabled) return;
+            enabled = value;
+            if (!value) {
+                stop();
+                sink.onTemperature(ODD, null, clock.now());
+                sink.onTemperature(EVEN, null, clock.now());
+            } else { failures = 0; exhausted = false; next = clock.now(); }
         }
-        if (now < next) return;
+    }
+    public void tick() {
+        final int token;
+        final boolean register, go;
+        final long now;
+        synchronized (this) {
+            now = clock.now();
+            boolean ready = !closed && enabled && !exhausted && !calling;
+            if (ready && waiting) {
+                if (now < deadline) ready = false;
+                else completeFailure(now);
+            }
+            if (exhausted || now < next) ready = false;
+            go = ready;
+            if (ready) {
+                register = !registered;
+                token = register ? ++generation : generation;
+                calling = true;
+            } else { register = false; token = 0; }
+        }
+        flushUnregister();
+        if (!go) return;
         try {
-            if (!registered) {
-                final int token = ++generation;
+            if (register) {
                 transport.register(new DctTransport.Listener() {
                     public void onReply(byte[] response) { accept(token, response); }
                 });
-                registered = true;
+                synchronized (this) {
+                    if (token != generation || closed || !enabled) { calling = false; unregisterPending = true; }
+                    else registered = true;
+                }
             }
-            waiting = true; deadline = now + 2500;
-            transport.request(HEADER.clone(), PAYLOAD.clone());
+            boolean send;
+            synchronized (this) {
+                send = calling && token == generation && !closed && enabled;
+                if (send) { waiting = true; deadline = now + 2500; }
+                else calling = false;
+            }
+            if (send) transport.request(HEADER.clone(), PAYLOAD.clone());
+            synchronized (this) { calling = false; }
         } catch (Exception e) {
-            stop(); next = now + 5000;
+            failed(token, now);
         } catch (LinkageError e) {
-            stop(); next = now + 5000;
+            failed(token, now);
         }
+        flushUnregister();
     }
-    private synchronized void accept(int token, byte[] reply) {
+    private synchronized void failed(int token, long now) {
+        calling = false;
+        if (token == generation) { stop(); next = now + 5000; }
+    }
+    /** Runs a pending transport unregistration with no lock of this object held. */
+    public void flushUnregister() {
+        synchronized (this) {
+            if (!unregisterPending) return;
+            unregisterPending = false;
+        }
+        try { transport.unregister(); } catch (Exception ignored) { } catch (LinkageError ignored) { }
+    }
+    private void accept(int token, byte[] reply) {
+        acceptLocked(token, reply);
+        flushUnregister();
+    }
+    private synchronized void acceptLocked(int token, byte[] reply) {
         if (closed || !enabled || !waiting || token != generation) return;
         long now = clock.now();
         if (now >= deadline) { completeFailure(now); return; }
@@ -83,12 +134,13 @@ public final class DctController {
         if (++failures >= 3) { exhausted = true; stop(); }
         else next = now + 3500;
     }
+    /** Call with this object's lock held; the transport is unregistered later by {@link #flushUnregister()}. */
     private void stop() {
         waiting = false; generation++;
-        if (registered) {
-            registered = false;
-            try { transport.unregister(); } catch (Exception ignored) { } catch (LinkageError ignored) { }
-        }
+        if (registered) { registered = false; unregisterPending = true; }
     }
-    public synchronized void close() { if (!closed) { closed = true; enabled = false; stop(); } }
+    public void close() {
+        synchronized (this) { if (closed) return; closed = true; enabled = false; stop(); }
+        flushUnregister();
+    }
 }

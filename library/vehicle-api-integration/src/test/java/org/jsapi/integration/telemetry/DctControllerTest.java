@@ -87,6 +87,37 @@ public final class DctControllerTest {
         check(fake.requests == 6 && fake.registrations == 3, "off-on clears exhaustion");
         dct.close(); dct.close(); check(fake.removals == 3, "close unregisters exactly once");
         session.close();
+        crossThreadReply();
         System.out.println("PASS DCT fake transport lifecycle, timing, parsing and expiry");
+    }
+
+    /** A Binder service may answer on another thread before request() returns. */
+    private static void crossThreadReply() {
+        final Time time = new Time();
+        final Float[] odd = new Float[1];
+        final boolean[] finished = new boolean[1];
+        final DctTransport.Listener[] listener = new DctTransport.Listener[1];
+        DctTransport transport = new DctTransport() {
+            public void register(Listener value) { listener[0] = value; }
+            public void unregister() { listener[0] = null; }
+            public void request(byte[] h, byte[] p) throws Exception {
+                Thread reply = new Thread(new Runnable() { public void run() {
+                    listener[0].onReply(reply(100, 101));
+                    synchronized (finished) { finished[0] = true; }
+                } });
+                reply.start();
+                reply.join(2000L);
+            }
+        };
+        DctController dct = new DctController(transport, time, new DctController.Sink() {
+            public void onTemperature(String id, Float value, long at) {
+                if (id.endsWith(".odd") && value != null) odd[0] = value;
+            }
+        });
+        dct.setEnabled(true);
+        dct.tick();
+        synchronized (finished) { check(finished[0], "reply on another thread during request does not block"); }
+        check(odd[0] != null && odd[0].floatValue() == 160f, "cross-thread reply accepted");
+        dct.close();
     }
 }
