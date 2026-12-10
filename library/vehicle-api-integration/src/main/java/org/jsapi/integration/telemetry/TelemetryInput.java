@@ -5,6 +5,7 @@ import org.jsapi.plugin.VehicleType;
 /** Packet-to-signal bridge. Timestamps must be nonnegative monotonic milliseconds. */
 public final class TelemetryInput {
     public interface Sink { void onSignal(String signalId, Object value, String unit, String source, long receivedAt); }
+    public interface StateSink extends Sink { void onUnavailable(String signalId, String source, long receivedAt); }
     /** Accepted, fully validated HSCAN records, before semantic decoding. */
     public interface RawSink { void onRecord(int function, byte[] data, long receivedAt); }
     private static final String[] IDS = {
@@ -29,16 +30,18 @@ public final class TelemetryInput {
         java.util.List<String> ids = new java.util.ArrayList<String>();
         for (int i : indexes) ids.add(IDS[i]);
         if (type != VehicleType.JSN_KR) { ids.add("transmission.selector"); ids.add("transmission.gear"); }
-        if (type == VehicleType.JS_KR) ids.add("drive.mode");
+        if (type == VehicleType.JS_KR) { ids.add("drive.mode"); ids.add("experimental.fuel_economy"); }
         return java.util.Collections.unmodifiableList(ids);
     }
     private final VehicleType type;
+    private int rearView;
     private final Sink sink;
     private RawSink rawSink;
     private final Telemetry telemetry = new Telemetry();
     private final HscanFrameDecoder frame;
     private final long[] counts = new long[IDS.length];
     private long lastHscanAt = -1;
+    private long lastFuelAt = -1;
     public TelemetryInput(VehicleType type, Sink sink) {
         if (type == null || sink == null) throw new IllegalArgumentException("type and sink required");
         this.type = type; this.sink = sink;
@@ -51,6 +54,7 @@ public final class TelemetryInput {
                 else if (TelemetryInput.this.type == VehicleType.PD_KR) telemetry.hscanPd(0xc7, function, data, at);
                 else telemetry.hscanJsn(0xc7, function, data, at);
                 publish(at, "hscan");
+                if (TelemetryInput.this.type == VehicleType.JS_KR && function == 0x22) { lastFuelAt = at; publishFuel(at); }
                 if (TelemetryInput.this.type == VehicleType.JS_KR && function == 4) {
                     Telemetry.JsDriveMode mode = telemetry.jsDriveMode(at);
                     if (mode != Telemetry.JsDriveMode.UNKNOWN) TelemetryInput.this.sink.onSignal("drive.mode", mode.name(), "", "hscan", at);
@@ -65,27 +69,66 @@ public final class TelemetryInput {
         lastHscanAt = at;
         frame.accept(bytes, 0, bytes.length, at);
     }
-    public synchronized void onMicomSpeed(int raw, long at) { if (at >= 0) { telemetry.speed(raw, at); publish(at, "micom"); } }
-    public synchronized void onNModeUnits(byte[] data, long at) { if (at >= 0) { telemetry.units(data, at); publish(at, "nmode"); } }
+    public synchronized void onMicomSpeed(int raw, long at) { if (at >= 0) { telemetry.speed(raw, at); publish(at, "micom"); if (lastFuelAt >= 0) publishFuel(at); } }
+    public synchronized void onNModeUnits(byte[] data, long at) {
+        if (at < 0) return;
+        boolean speedWasValid = telemetry.sample(7, at).valid;
+        telemetry.units(data, at);
+        if (speedWasValid && !telemetry.sample(7, at).valid && sink instanceof StateSink) {
+            String source = type == VehicleType.PD_KR ? "hscan" : "micom";
+            ((StateSink) sink).onUnavailable("vehicle.speed", source, at);
+        }
+        publish(at, "nmode");
+    }
     public synchronized void onNModeRpm(byte[] data, long at) { if (at >= 0) { telemetry.rpm(data, at); telemetry.calculateObserved(at); publish(at, "nmode"); } }
     public synchronized void onNModeTemperatures(byte[] data, long at) { if (at >= 0) { telemetry.temperatures(data, at); publish(at, "nmode"); } }
     public synchronized void onNModeGforce(byte[] data, long at) { if (at >= 0) { telemetry.gforce(data, at); telemetry.calculateObserved(at); publish(at, "nmode"); } }
     public synchronized void onNModeWheels(byte[] data, long at) { if (at >= 0) { telemetry.wheels(data, at); publish(at, "nmode"); } }
+    public synchronized void onRearView(int view, long at) {
+        if (at < 0) return;
+        rearView = view;
+        telemetry.rearView(view);
+        if ((view == 1 || view == 3) && sink instanceof StateSink) {
+            ((StateSink) sink).onUnavailable("transmission.gear", "nmode", at);
+            ((StateSink) sink).onUnavailable("transmission.gear", "hscan", at);
+        }
+    }
     public synchronized void onNModeAdditional(byte[] data, long at) { if (at >= 0) { telemetry.additional(data, at); publish(at, "nmode"); } }
-    public synchronized void reset() { frame.reset(); telemetry.clear(); java.util.Arrays.fill(counts, 0); lastHscanAt = -1; }
+    public synchronized void reset() { frame.reset(); telemetry.clear(); telemetry.rearView(rearView); java.util.Arrays.fill(counts, 0); lastHscanAt = -1; lastFuelAt = -1; }
+    public synchronized String transmissionType(int setting, long at) {
+        telemetry.jsTransmissionSetting(setting);
+        if (setting == 1) return "DCT";
+        if (setting == 2) return "MANUAL";
+        return telemetry.dctTemperatures(at).dctEstimate ? "DCT" : "UNKNOWN";
+    }
     public synchronized void disconnectHscan() {
         frame.reset();
         lastHscanAt = -1;
-        if (type == VehicleType.JS_KR) telemetry.clearJsTirePressure();
+        lastFuelAt = -1;
+        if (type == VehicleType.JS_KR) { telemetry.clearJsTirePressure(); telemetry.resetFuelTrial(); }
+    }
+    private void publishFuel(long at) {
+        float value = telemetry.jsFuelTrial(at);
+        Telemetry.Sample speed = telemetry.sample(7, at);
+        if (Float.isNaN(value) || Float.isInfinite(value) || !speed.valid) {
+            if (sink instanceof StateSink) ((StateSink) sink).onUnavailable("experimental.fuel_economy", "derived.fuel", at);
+        } else {
+            sink.onSignal("experimental.fuel_economy", Float.valueOf(value), "km/L", "derived.fuel", Math.min(lastFuelAt, at - speed.ageMs));
+        }
     }
     private void publish(long at, String source) {
         for (int i = 0; i < IDS.length; i++) {
             Telemetry.Sample sample = telemetry.sample(i, at);
             if (sample.receivedCount == counts[i]) continue;
             counts[i] = sample.receivedCount;
-            if (!sample.valid || Float.isNaN(sample.value) || Float.isInfinite(sample.value)) continue;
-            long sampleAt = at - sample.ageMs;
             String sampleSource = i >= Telemetry.POWER && i <= Telemetry.BOOST && "nmode".equals(source) ? "derived" : source;
+            if (!sample.valid || Float.isNaN(sample.value) || Float.isInfinite(sample.value)) {
+                String id = i == 8 ? "transmission.gear" : IDS[i];
+                if (id != null && sink instanceof StateSink)
+                    ((StateSink) sink).onUnavailable(id, sampleSource, at);
+                continue;
+            }
+            long sampleAt = at - sample.ageMs;
             if (i == 8) {
                 int raw = (int) sample.value;
                 String label = Telemetry.gearLabel(raw);
@@ -93,7 +136,13 @@ public final class TelemetryInput {
                     sink.onSignal("transmission.selector", label.substring(0, 1), "", source, at);
                     sink.onSignal("transmission.gear", Integer.valueOf(raw % 100), "", source, at);
                 } else if (raw >= 1 && raw <= 7) sink.onSignal("transmission.gear", Integer.valueOf(raw), "", source, at);
-                else if (!"—".equals(label)) sink.onSignal("transmission.selector", label, "", source, at);
+                else if (!"—".equals(label)) {
+                    if (("P".equals(label) || "R".equals(label) || "N".equals(label)) && sink instanceof StateSink) {
+                        ((StateSink) sink).onUnavailable("transmission.gear", "hscan", at);
+                        ((StateSink) sink).onUnavailable("transmission.gear", "nmode", at);
+                    }
+                    sink.onSignal("transmission.selector", label, "", source, at);
+                }
             } else if (IDS[i] != null) {
                 float value = Telemetry.displayValue(i, sample.value);
                 sink.onSignal(IDS[i], Float.valueOf(value), Telemetry.UNITS[i], sampleSource, sampleAt);

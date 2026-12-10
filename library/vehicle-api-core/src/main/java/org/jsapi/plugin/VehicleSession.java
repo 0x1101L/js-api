@@ -21,6 +21,7 @@ public final class VehicleSession implements java.io.Closeable {
     public enum Mode { NORMAL, LIMITED }
     public interface Clock { long nowMillis(); }
     public interface Lifecycle { void start(); void close(); }
+    public interface SettingsLifecycle extends Lifecycle { void onSettingsChanged(); }
     public interface StatusListener { void onStatus(Status status); }
     public interface SignalListener { void onSignal(SignalReading<?> reading); }
     public interface RawListener { void onRaw(RawSnapshot snapshot); }
@@ -33,24 +34,36 @@ public final class VehicleSession implements java.io.Closeable {
         public String getReason() { return reason; }
     }
     public static final class Settings {
+        public enum TransmissionType { AUTO, DCT, MANUAL }
         private final long timeoutMillis;
         private final boolean rawEnabled;
         private final boolean profileTimeouts;
         private final Map<String, String> units;
-        public Settings(long timeoutMillis, boolean rawEnabled) { this(timeoutMillis, rawEnabled, false, Collections.<String, String>emptyMap()); }
-        private Settings(long timeoutMillis, boolean rawEnabled, boolean profileTimeouts, Map<String, String> units) {
+        private final boolean dctTemperatureEnabled;
+        private final TransmissionType transmissionType;
+        public Settings(long timeoutMillis, boolean rawEnabled) { this(timeoutMillis, rawEnabled, false, Collections.<String, String>emptyMap(), false, TransmissionType.AUTO); }
+        private Settings(long timeoutMillis, boolean rawEnabled, boolean profileTimeouts, Map<String, String> units, boolean dctTemperatureEnabled, TransmissionType transmissionType) {
             if (timeoutMillis <= 0) throw new IllegalArgumentException("timeoutMillis must be positive");
             this.timeoutMillis = timeoutMillis;
             this.rawEnabled = rawEnabled; this.profileTimeouts = profileTimeouts;
             this.units = Collections.unmodifiableMap(new HashMap<String, String>(units));
+            this.dctTemperatureEnabled = dctTemperatureEnabled;
+            this.transmissionType = transmissionType;
         }
-        public static Settings profileDefaults(boolean rawEnabled) { return new Settings(60000, rawEnabled, true, Collections.<String, String>emptyMap()); }
+        public static Settings profileDefaults(boolean rawEnabled) { return new Settings(60000, rawEnabled, true, Collections.<String, String>emptyMap(), false, TransmissionType.AUTO); }
         public Settings withUnit(String baseUnit, String displayUnit) {
             if (baseUnit == null || displayUnit == null) throw new IllegalArgumentException("units required");
             Units.convert(1.0, baseUnit, displayUnit);
             Map<String, String> copy = new HashMap<String, String>(units); copy.put(baseUnit, displayUnit);
-            return new Settings(timeoutMillis, rawEnabled, profileTimeouts, copy);
+            return new Settings(timeoutMillis, rawEnabled, profileTimeouts, copy, dctTemperatureEnabled, transmissionType);
         }
+        public Settings withDctTemperatureEnabled(boolean enabled) { return new Settings(timeoutMillis, rawEnabled, profileTimeouts, units, enabled, transmissionType); }
+        public Settings withTransmissionType(TransmissionType type) {
+            if (type == null) throw new IllegalArgumentException("transmission type required");
+            return new Settings(timeoutMillis, rawEnabled, profileTimeouts, units, dctTemperatureEnabled, type);
+        }
+        public boolean isDctTemperatureEnabled() { return dctTemperatureEnabled; }
+        public TransmissionType getTransmissionType() { return transmissionType; }
         public String getDisplayUnit(String baseUnit) { return units.get(baseUnit); }
         public long getTimeoutMillis() { return timeoutMillis; }
         public boolean isRawEnabled() { return rawEnabled; }
@@ -135,8 +148,9 @@ public final class VehicleSession implements java.io.Closeable {
     public boolean isRawEnabled() { return settings.isRawEnabled(); }
     /** Replaces immutable settings; owners must reconcile their transport after this call. */
     public void updateSettings(Settings value) {
-        List<String> ids;
-        synchronized (this) { requireOpen(); if (value == null) throw new IllegalArgumentException("settings required"); settings = value; if (!value.isRawEnabled()) raw.clear(); ids = new ArrayList<String>(signalListeners.keySet()); }
+        List<String> ids; Lifecycle owner;
+        synchronized (this) { requireOpen(); if (value == null) throw new IllegalArgumentException("settings required"); settings = value; if (!value.isRawEnabled()) raw.clear(); ids = new ArrayList<String>(signalListeners.keySet()); owner = lifecycle; }
+        if (owner instanceof SettingsLifecycle) ((SettingsLifecycle) owner).onSettingsChanged();
         for (String id : ids) notifySignal(id);
     }
     /** An explicitly supplied catalog distinguishes unsupported IDs from supported IDs awaiting data. */
@@ -368,14 +382,16 @@ public final class VehicleSession implements java.io.Closeable {
     private boolean fresh(SignalReading<?> item) {
         long age = clock.nowMillis() - item.getReceivedAtMillis(); long timeout = settings.getTimeoutMillis();
         String id = item.getSignalId();
-        if (id.endsWith(".connection") || id.equals("vehicle.ignition")) {
+        if (id.endsWith(".connection") || id.equals("vehicle.ignition") || id.equals("transmission.type")) {
             return age >= 0;
         }
-        if (settings.profileTimeouts && vehicleType == VehicleType.JS_KR) {
+        if (vehicleType == VehicleType.JS_KR && id.equals("experimental.fuel_economy")) {
+            timeout = 2000L;
+        } else if (vehicleType == VehicleType.JS_KR && id.startsWith("transmission.dct_temperature.")) {
+            timeout = 5000L;
+        } else if (settings.profileTimeouts && vehicleType == VehicleType.JS_KR) {
             if (id.equals("environment.ambient_temperature") || id.startsWith("tire.pressure.")) {
                 timeout = Long.MAX_VALUE;
-            } else if (id.startsWith("transmission.dct_temperature.")) {
-                timeout = 5000L;
             } else if (id.equals("engine.oil_temperature") || id.equals("engine.coolant_temperature")
                     || id.equals("engine.intake_temperature") || id.startsWith("electrical.battery_")
                     || id.startsWith("cluster.") || id.equals("vehicle.display_restriction")) {

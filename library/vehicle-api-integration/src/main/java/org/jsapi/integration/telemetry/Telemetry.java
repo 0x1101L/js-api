@@ -67,6 +67,7 @@ public final class Telemetry {
     private float trialSpeed,trialFuelRate;
     private int trialBatchSamples;
     private void clearFuelTrial(){trialDistanceKm=0;trialFuelLitres=0;trialAt=-1;trialBatchSamples=0;}
+    public synchronized void resetFuelTrial(){clearFuelTrial();}
     /** Experimental PD-derived formula on a different JS record; never a validated fuel measurement. */
     private void fuelTrial(byte[] b,long now){
         if(b.length!=6||now<0)return;

@@ -13,6 +13,13 @@ public final class VehicleSessionTest {
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) throws InterruptedException {
         Time time = new Time(); time.now = 100;
+        VehicleSession.Settings defaults = VehicleSession.Settings.profileDefaults(true);
+        check(!defaults.isDctTemperatureEnabled() && defaults.getTransmissionType() == VehicleSession.Settings.TransmissionType.AUTO);
+        VehicleSession.Settings configured = defaults.withDctTemperatureEnabled(true)
+                .withTransmissionType(VehicleSession.Settings.TransmissionType.MANUAL).withUnit("°C", "°F");
+        check(configured.isDctTemperatureEnabled() && configured.getTransmissionType() == VehicleSession.Settings.TransmissionType.MANUAL);
+        check(configured.isRawEnabled() && configured.getTimeoutMillis() == defaults.getTimeoutMillis());
+        check(!defaults.isDctTemperatureEnabled() && defaults.getDisplayUnit("°C") == null);
         VehicleSession s = new VehicleSession(VehicleType.JS_KR, true, 20, time);
         final int[] events = new int[3];
         s.attachLifecycle(new VehicleSession.Lifecycle() { public void start() { events[0]++; } public void close() { events[1]++; } });

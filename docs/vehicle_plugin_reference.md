@@ -93,9 +93,44 @@ public static VehicleSession open(Context context, VehicleType type,
 | `engine.rpm` | `Number` | rpm |
 | `hscan.connection` | `Boolean` | HSCAN 연결 성공 시 `true`. 실패 시 값은 `null`이다. |
 
+## 프로필별 신호 목록
+
+아래 표는 코드의 `JsApi.open()`이 API 17과 `Build.PRODUCT`의 프로필 일치를 확인했을 때 `VehicleSession.getSupportedSignals()`에 선언하는 세션 지원 후보를 프로필별로 정리한다. `COMMON`은 세 프로필에 선언되고, `JS`, `PD`, `JSN`은 해당 프로필에 추가되는 ID다. `LIMITED` 모드에서는 차량별 후보 대신 `vehicle.display_restriction`과 `hscan.connection`만 선언된다. 목록은 API 계약상의 후보이며 권한 승인, 전송 경로 연결 또는 표본 수신을 보장하지 않는다. 현행 HMD5 펌웨어의 OEM 권한과 실제 신호 수신은 미확인이다.
+
+| 그룹 | 공통 (JS·PD·JSN) | JS 추가 | PD 추가 | JSN 추가 |
+|---|---|---|---|---|
+| 연결·차량 | `vehicle.display_restriction`, `hscan.connection`, `ignition.connection`, `nmode.connection`, `vehicle.ignition` | `micom.connection` | — | `micom.connection` |
+| 주행·엔진 | `vehicle.speed`, `vehicle.acceleration.lateral`, `vehicle.acceleration.longitudinal`, `engine.rpm`, `engine.oil_temperature`, `engine.coolant_temperature`, `engine.power`, `engine.torque`, `engine.boost` | `engine.throttle`, `engine.intake_temperature`, `driver.accelerator_pedal`, `drive.mode` | `engine.throttle`, `engine.intake_temperature`, `driver.accelerator_pedal` | `engine.intake_temperature` |
+| 휠·변속 | `vehicle.wheel_speed.fl`, `vehicle.wheel_speed.fr`, `vehicle.wheel_speed.rl`, `vehicle.wheel_speed.rr` | `transmission.selector`, `transmission.gear` | `transmission.selector`, `transmission.gear` | — |
+| 환경·전기 | — | `environment.ambient_temperature`, `electrical.battery_soc`, `electrical.battery_voltage` | `environment.ambient_temperature`, `electrical.battery_soc`, `electrical.battery_voltage` | `electrical.battery_soc`, `electrical.battery_voltage` |
+| 섀시·안전 | — | `chassis.brake_pressure`, `chassis.steering_angle`, `chassis.steering_rate`, `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `chassis.tcs_enabled`, `chassis.esc_enabled`, `chassis.abs_warning` | 같은 JS 추가 목록 | `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `chassis.steering_rate` |
+| 타이어·계기판 | — | `tire.pressure.fl`, `tire.pressure.fr`, `tire.pressure.rl`, `tire.pressure.rr`, `cluster.average_fuel_economy`, `cluster.range` | `tire.pressure.fl`, `tire.pressure.fr`, `tire.pressure.rl`, `tire.pressure.rr`, `cluster.average_fuel_economy`, `cluster.range` | — |
+
+### HSCAN 디코더 프로필
+
+이 목록은 `TelemetryInput.hscanSignalIds()`가 해당 프로필 디코더 경로에 연결하는 신호 ID다. 세션 지원 목록보다 좁으며, HSCAN 외 입력(MICOM 등)에서 제공하는 세션 후보를 포함하지 않는다. 유효 패킷 수신도 개별 표본의 가용 상태로 확인해야 한다.
+
+| 프로필 | HSCAN 디코더 후보 |
+|---|---|
+| JS | `engine.rpm`, `engine.oil_temperature`, `engine.coolant_temperature`, `vehicle.speed`, `engine.throttle`, `chassis.brake_pressure`, `vehicle.acceleration.lateral`, `vehicle.acceleration.longitudinal`, `chassis.steering_angle`, `environment.ambient_temperature`, `engine.power`, `engine.torque`, `engine.boost`, `tire.pressure.{fl,fr,rl,rr}`, `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `electrical.battery_soc`, `electrical.battery_voltage`, `chassis.steering_rate`, `engine.intake_temperature`, `driver.accelerator_pedal`, `chassis.tcs_enabled`, `chassis.esc_enabled`, `chassis.abs_warning`, `cluster.average_fuel_economy`, `cluster.range`, `transmission.selector`, `transmission.gear`, `drive.mode` |
+| PD | `engine.rpm`, `engine.oil_temperature`, `engine.coolant_temperature`, `vehicle.speed`, `engine.throttle`, `chassis.brake_pressure`, `vehicle.acceleration.lateral`, `vehicle.acceleration.longitudinal`, `chassis.steering_angle`, `environment.ambient_temperature`, `engine.power`, `engine.torque`, `engine.boost`, `tire.pressure.{fl,fr,rl,rr}`, `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `electrical.battery_soc`, `electrical.battery_voltage`, `chassis.steering_rate`, `engine.intake_temperature`, `driver.accelerator_pedal`, `chassis.tcs_enabled`, `chassis.esc_enabled`, `chassis.abs_warning`, `cluster.average_fuel_economy`, `cluster.range`, `transmission.selector`, `transmission.gear` |
+| JSN | `vehicle.wheel_speed.{fl,fr,rl,rr}`, `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `electrical.battery_soc`, `electrical.battery_voltage`, `chassis.steering_rate`, `engine.intake_temperature` |
+
+JS 프로필은 위 목록에 더해 다음 신호를 지원 후보로 선언한다. 호스트 Fake 검사로 확인한 범위이며 현행 HMD5의 권한·ABI와 Android 런타임, 실차 수신은 확인하지 않았다.
+
+| 신호 ID | 단위 | 설명 |
+|---|---|---|
+| `experimental.fuel_economy` | km/L | JS 시험 연비. 계기판 연비와 다른 후보 계산이며 입력 시각 기준 2초 만료. 이름과 값의 의미는 실험 단계 |
+| `transmission.type` | 없음 | 변속기 종류. 값은 `DCT`, `MANUAL`, `UNKNOWN` 문자열이다. `Settings`의 명시 값이 우선이고 `AUTO`이면 관찰로 DCT만 추정하며, 추정하지 못하면 `UNKNOWN`이다(자동 추정은 `MANUAL`을 내지 않는다) |
+| `transmission.dct_temperature.odd`, `.even` | °C | DCT 클러치 온도. `Settings.withDctTemperatureEnabled(true)`이고 변속기 종류가 DCT일 때만 요청을 보낸다. 만료 5초 |
+
+DCT 온도 요청은 기본 꺼짐이다. 끄거나 조건이 깨지면 중지하고 리스너를 해제한다. 후방 카메라 화면(PGS) 상태는 신호로 내보내지 않고 후진 중 기어 값을 무효화하는 데에만 쓴다. 시프트 가이드는 API 신호가 아니라 앱이 `engine.rpm`, `vehicle.speed`, `transmission.gear`와 수신 시각으로 계산한다.
+
 ## 설정과 단위
 
 `Settings.profileDefaults(boolean rawEnabled)`는 차종별 만료 정책을 선택한다. JS는 일반 신호에 2초, 오일·냉각수·흡기 온도와 배터리·계기판 신호 등에 60초를 적용하고 외기온·타이어 공기압에는 시간 만료를 적용하지 않는다. PD와 JSN의 기본 만료는 60초다. 점화 및 연결 상태의 갱신은 이벤트에 따른다.
+
+`Settings.withDctTemperatureEnabled(boolean)`은 DCT 온도 요청을 켜거나 끈다(기본 꺼짐). `Settings.withTransmissionType(TransmissionType)`은 `AUTO`(기본), `DCT`, `MANUAL` 중 하나를 지정하며 `null`이면 `IllegalArgumentException`이다. 둘 다 `updateSettings`로 실행 중에 바꿀 수 있다.
 
 `Settings.withUnit(String baseUnit, String displayUnit)`은 단위 설정을 바꾼 새 객체를 반환한다. 설정 교체 시 다음 조회와 구독 이벤트에 새 표시 단위를 쓰며 수신 시각은 유지한다. 원시 수집이 꺼지면 세션에 보관한 원시 표본을 비운다.
 

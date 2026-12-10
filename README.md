@@ -19,9 +19,9 @@ A library and test tooling that lets Android apps read vehicle data from Hyundai
 | Raw data for debugging | `getRawSnapshot()` returns the latest raw input per source and kind; `subscribeRaw()` streams raw events. The tester app can save the snapshot as JSON |
 | Real and fake adapters | The same API runs against fake or replayed data on a host, in an emulator or in app development |
 
-Signals currently defined for the plugin profiles: `vehicle.speed`, `vehicle.ignition`, `vehicle.display_restriction`, `vehicle.wheel_speed.{fl,fr,rl,rr}`, `vehicle.acceleration.{longitudinal,lateral}`, `engine.{rpm,throttle,torque,power,boost,oil_temperature,coolant_temperature,intake_temperature}`, `transmission.{gear,selector}`, `tire.pressure.{fl,fr,rl,rr}`, `cluster.{range,average_fuel_economy}`, `hscan.connection`, `nmode.connection`. Which of them a given vehicle supports is part of the session's support list.
+The plugin exposes a profile-specific candidate signal list. It includes additional environment, electrical, driver and chassis signals such as ambient temperature, battery state, accelerator pedal, steering and stability-system state, plus `drive.mode` on JS. The [API reference](docs/vehicle_plugin_reference.md#프로필별-신호-목록) lists each session capability by vehicle and separates it from the HSCAN decoder paths. These are library support declarations, not proof of current HMD5 permissions or live delivery; host replay checks do not establish Android runtime or vehicle behavior.
 
-**Not in scope yet:** vehicle control commands, media (Bluetooth/AVRCP) in the plugin API, DCT temperature requests and PGS (planned), and the Dashboard adapter.
+**Not in scope yet:** vehicle control commands, media (Bluetooth/AVRCP) in the plugin API, and the Dashboard adapter. JS DCT temperature requests (off by default), the transmission type and the trial fuel economy signal are implemented and checked on a host only; they are not verified on the vehicle.
 
 ## Quick look
 
