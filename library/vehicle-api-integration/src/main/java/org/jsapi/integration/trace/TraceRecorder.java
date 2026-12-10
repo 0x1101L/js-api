@@ -115,6 +115,8 @@ public final class TraceRecorder {
     private long endAt, ignitionDeadline = -1, lastDrain;
     private int markers;
     private volatile boolean finished, failed;
+    /** Set once the .gz file exists, so {@link #status()} can name the file without touching storage. */
+    private volatile boolean compressed;
     // Capture state, touched only by the caller's serialized hooks.
     private int querySetting = -1;
     private String queryValue;
@@ -219,7 +221,7 @@ public final class TraceRecorder {
         long bytes = writer.writtenBytes(), dropped = writer.droppedEvents();
         synchronized (this) {
             long until = end == null ? clock.now() : endAt;
-            return new Status(until - start, bytes, dropped, end, finished, failed, done.isFile() ? done : partial);
+            return new Status(until - start, bytes, dropped, end, finished, failed, compressed ? done : partial);
         }
     }
 
@@ -416,6 +418,7 @@ public final class TraceRecorder {
         InputStream in = new FileInputStream(partial);
         try { compress(in, null, done); }
         finally { in.close(); }
+        compressed = true;
         release();
         if (!partial.delete()) failed = true;
         finished = true;

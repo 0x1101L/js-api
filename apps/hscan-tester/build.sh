@@ -61,7 +61,7 @@ printf '%s\n' \
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
   org.jsapi.integration.VehicleApiIntegrationHostTest
 for test in HscanFrameDecoderTest HscanTelemetryTest PdJsTelemetryTest JsRetainedTelemetryTest \
-    AdditionalTelemetryTest StandaloneTelemetryTest TelemetryInputReplayTest; do
+    AdditionalTelemetryTest StandaloneTelemetryTest TelemetryInputReplayTest DerivedTelemetryTest; do
   "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
     "org.jsapi.integration.telemetry.$test"
 done

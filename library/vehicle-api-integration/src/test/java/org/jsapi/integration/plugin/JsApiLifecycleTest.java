@@ -30,10 +30,13 @@ public final class JsApiLifecycleTest {
         /** When set, request() answers from another thread and waits for it, like a Binder service may. */
         byte[] crossThreadReply;
         volatile boolean replyFinished;
+        /** When set, request() throws it, like a Binder call refused by the service. */
+        Exception requestFailure;
         public void register(Listener value) { registrations++; listener = value; }
         public void unregister() { removals++; listener = null; }
         public void request(byte[] header, byte[] payload) throws Exception {
             requests++;
+            if (requestFailure != null) throw requestFailure;
             final byte[] answer = crossThreadReply;
             if (answer == null) return;
             replyFinished = false;
@@ -407,6 +410,25 @@ public final class JsApiLifecycleTest {
         check(TraceReplayer.replay(trace).matches(), TraceReplayer.replay(trace).text());
     }
 
+    /** A refused DCT request is written as a dct conn line with a safe code, and replay still matches. */
+    private static void dctFailureRecorded(File root) throws IOException {
+        Rig rig = new Rig(VehicleType.JS_KR, true, true);
+        rig.lifecycle.acceptIgnition(true, false);
+        TraceRecorder recorder = rig.start(new File(root, "dct-failure"), rig.config());
+        rig.fake.requestFailure = new SecurityException("not allowed");
+        rig.time.now += 4000;
+        rig.lifecycle.tickDct();
+        check(rig.fake.requests == 1, "request attempted");
+        recorder.stop();
+        TraceReader.Trace trace = read(recorder.status().getFile());
+        List<String> conn = new ArrayList<String>();
+        for (Map<String, Object> record : trace.records) if ("conn".equals(record.get("rec")) && "dct".equals(record.get("path")))
+            conn.add(record.get("state") + ":" + record.get("code"));
+        check(conn.equals(java.util.Arrays.asList("connected:null", "failed:PERMISSION_DENIED")), "dct conn lines " + conn);
+        check(!trace.records.toString().contains("not allowed"), "exception message kept out of the file");
+        check(TraceReplayer.replay(trace).matches(), TraceReplayer.replay(trace).text());
+    }
+
     /** @param args a new directory for trace files */
     public static void main(String[] args) throws IOException {
         File root = new File(args[0]);
@@ -415,6 +437,7 @@ public final class JsApiLifecycleTest {
         limitsAndEnds(root);
         headerAndRecovery(root);
         crossThreadReply(root);
+        dctFailureRecorded(root);
         System.out.println("PASS JsApi frame trace recording, limits, recovery and replay");
     }
 }

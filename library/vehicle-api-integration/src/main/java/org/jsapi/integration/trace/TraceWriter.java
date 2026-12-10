@@ -64,7 +64,9 @@ public final class TraceWriter {
     private final Map<String, Rate> rates = new java.util.HashMap<String, Rate>();
     private final Map<String, Object> counts = new LinkedHashMap<String, Object>();
     private final Map<String, Object> drops = new LinkedHashMap<String, Object>();
-    private long queuedBytes, writtenBytes, seq;
+    private long queuedBytes, seq;
+    /** Changed only under writeLock; read without it so a status check never waits for disk writes. */
+    private volatile long writtenBytes;
     private volatile boolean full;
     private boolean finished;
 
@@ -143,7 +145,7 @@ public final class TraceWriter {
 
     synchronized long queuedBytes() { return queuedBytes; }
     /** Uncompressed bytes written so far. */
-    long writtenBytes() { synchronized (writeLock) { return writtenBytes; } }
+    long writtenBytes() { return writtenBytes; }
     synchronized long droppedEvents() {
         long total = 0;
         for (Object reason : drops.values()) total += number(asMap(reason), "events");

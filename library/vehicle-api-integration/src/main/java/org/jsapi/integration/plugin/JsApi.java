@@ -257,9 +257,13 @@ public final class JsApi {
         private DctTransport observed(final DctTransport transport) {
             return new DctTransport() {
                 public void register(final Listener listener) throws Exception {
-                    transport.register(new Listener() {
-                        public void onReply(byte[] response) { dctReply(listener, response); }
-                    });
+                    try {
+                        transport.register(new Listener() {
+                            public void onReply(byte[] response) { dctReply(listener, response); }
+                        });
+                    } catch (Exception e) { dctConnection(false, dctCode(e)); throw e; }
+                    catch (LinkageError e) { dctConnection(false, "ABI_UNAVAILABLE"); throw e; }
+                    dctConnection(true, null);
                 }
                 public void request(byte[] header, byte[] payload) throws Exception {
                     // Record before sending, then send with no lock held: a reply may arrive on
@@ -275,10 +279,27 @@ public final class JsApi {
                             }
                         }
                     }
-                    transport.request(header, payload);
+                    try { transport.request(header, payload); }
+                    catch (Exception e) { dctConnection(false, dctCode(e)); throw e; }
+                    catch (LinkageError e) { dctConnection(false, "ABI_UNAVAILABLE"); throw e; }
                 }
                 public void unregister() throws Exception { transport.unregister(); }
             };
+        }
+
+        /** Records a DCT register/request outcome as a {@code conn} line; the controller still handles the failure. */
+        private void dctConnection(boolean connected, String code) {
+            if (!traceRunning()) return;
+            synchronized (inputLock) {
+                TraceRecorder live = tracing();
+                if (live != null) live.connection(clock.now(), "dct", connected, code);
+            }
+        }
+
+        private static String dctCode(Exception e) {
+            if (e instanceof SecurityException) return "PERMISSION_DENIED";
+            if (e instanceof IllegalStateException) return "SERVICE_UNAVAILABLE";
+            return "CALL_FAILED";
         }
 
         private void dctReply(DctTransport.Listener listener, byte[] response) {
