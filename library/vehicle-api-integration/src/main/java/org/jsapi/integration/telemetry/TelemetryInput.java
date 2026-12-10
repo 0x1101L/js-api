@@ -8,6 +8,15 @@ public final class TelemetryInput {
     public interface StateSink extends Sink { void onUnavailable(String signalId, String source, long receivedAt); }
     /** Accepted, fully validated HSCAN records, before semantic decoding. */
     public interface RawSink { void onRecord(int function, byte[] data, long receivedAt); }
+    /** Optional diagnostics for frame tracing. Setting it never changes what is decoded. */
+    public interface Observer {
+        void frame(boolean accepted, String reason, int type, int count);
+        void discard(int bytes);
+        void record(int function, byte[] data, boolean accepted, String reason);
+        void inputRejected(String reason);
+        /** Announces why the next onUnavailable call for this signal and source happens. */
+        void unavailableReason(String signalId, String source, String reason);
+    }
     private static final String[] IDS = {
         "engine.rpm", "engine.oil_temperature", "engine.coolant_temperature",
         "vehicle.wheel_speed.fl", "vehicle.wheel_speed.fr", "vehicle.wheel_speed.rl", "vehicle.wheel_speed.rr",
@@ -37,6 +46,7 @@ public final class TelemetryInput {
     private int rearView;
     private final Sink sink;
     private RawSink rawSink;
+    private Observer observer;
     private final Telemetry telemetry = new Telemetry();
     private final HscanFrameDecoder frame;
     private final long[] counts = new long[IDS.length];
@@ -63,9 +73,15 @@ public final class TelemetryInput {
         }, profile);
     }
     public synchronized void setRawSink(RawSink sink) { rawSink = sink; }
+    public synchronized void setObserver(Observer value) { observer = value; frame.observe(value); }
+    /** Drops a partly assembled HSCAN frame without touching decoded state. */
+    public synchronized void resetFrameAssembly() { frame.reset(); }
     public synchronized void onHscanBytes(byte[] bytes, long at) {
         if (bytes == null) throw new IllegalArgumentException("bytes required");
-        if (at < 0 || at < lastHscanAt) return;
+        if (at < 0 || at < lastHscanAt) {
+            if (observer != null) observer.inputRejected("OUT_OF_ORDER_TIME");
+            return;
+        }
         lastHscanAt = at;
         frame.accept(bytes, 0, bytes.length, at);
     }
@@ -76,7 +92,7 @@ public final class TelemetryInput {
         telemetry.units(data, at);
         if (speedWasValid && !telemetry.sample(7, at).valid && sink instanceof StateSink) {
             String source = type == VehicleType.PD_KR ? "hscan" : "micom";
-            ((StateSink) sink).onUnavailable("vehicle.speed", source, at);
+            unavailable("vehicle.speed", source, at, "UNITS_INVALID");
         }
         publish(at, "nmode");
     }
@@ -89,8 +105,8 @@ public final class TelemetryInput {
         rearView = view;
         telemetry.rearView(view);
         if ((view == 1 || view == 3) && sink instanceof StateSink) {
-            ((StateSink) sink).onUnavailable("transmission.gear", "nmode", at);
-            ((StateSink) sink).onUnavailable("transmission.gear", "hscan", at);
+            unavailable("transmission.gear", "nmode", at, "REAR_VIEW");
+            unavailable("transmission.gear", "hscan", at, "REAR_VIEW");
         }
     }
     public synchronized void onNModeAdditional(byte[] data, long at) { if (at >= 0) { telemetry.additional(data, at); publish(at, "nmode"); } }
@@ -107,11 +123,15 @@ public final class TelemetryInput {
         lastFuelAt = -1;
         if (type == VehicleType.JS_KR) { telemetry.clearJsTirePressure(); telemetry.resetFuelTrial(); }
     }
+    private void unavailable(String id, String source, long at, String reason) {
+        if (observer != null) observer.unavailableReason(id, source, reason);
+        ((StateSink) sink).onUnavailable(id, source, at);
+    }
     private void publishFuel(long at) {
         float value = telemetry.jsFuelTrial(at);
         Telemetry.Sample speed = telemetry.sample(7, at);
         if (Float.isNaN(value) || Float.isInfinite(value) || !speed.valid) {
-            if (sink instanceof StateSink) ((StateSink) sink).onUnavailable("experimental.fuel_economy", "derived.fuel", at);
+            if (sink instanceof StateSink) unavailable("experimental.fuel_economy", "derived.fuel", at, "FUEL_INPUT");
         } else {
             sink.onSignal("experimental.fuel_economy", Float.valueOf(value), "km/L", "derived.fuel", Math.min(lastFuelAt, at - speed.ageMs));
         }
@@ -125,7 +145,7 @@ public final class TelemetryInput {
             if (!sample.valid || Float.isNaN(sample.value) || Float.isInfinite(sample.value)) {
                 String id = i == 8 ? "transmission.gear" : IDS[i];
                 if (id != null && sink instanceof StateSink)
-                    ((StateSink) sink).onUnavailable(id, sampleSource, at);
+                    unavailable(id, sampleSource, at, "INVALID_SAMPLE");
                 continue;
             }
             long sampleAt = at - sample.ageMs;
@@ -138,8 +158,8 @@ public final class TelemetryInput {
                 } else if (raw >= 1 && raw <= 7) sink.onSignal("transmission.gear", Integer.valueOf(raw), "", source, at);
                 else if (!"—".equals(label)) {
                     if (("P".equals(label) || "R".equals(label) || "N".equals(label)) && sink instanceof StateSink) {
-                        ((StateSink) sink).onUnavailable("transmission.gear", "hscan", at);
-                        ((StateSink) sink).onUnavailable("transmission.gear", "nmode", at);
+                        unavailable("transmission.gear", "hscan", at, "SELECTOR_PRN");
+                        unavailable("transmission.gear", "nmode", at, "SELECTOR_PRN");
                     }
                     sink.onSignal("transmission.selector", label, "", source, at);
                 }

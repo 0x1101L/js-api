@@ -59,6 +59,8 @@ for test in HscanFrameDecoderTest HscanTelemetryTest PdJsTelemetryTest JsRetaine
   "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
     "org.jsapi.integration.telemetry.$test"
 done
+"$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
+  org.jsapi.integration.trace.TraceReplayTest
 FAKES="$ROOT/probes/hscan-diagnostic-broadcast/src/test/fakes"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -classpath "$WORK/classes" -d "$WORK/testclasses" \

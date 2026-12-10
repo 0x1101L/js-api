@@ -3,6 +3,8 @@ package org.jsapi.integration.telemetry;
 /** Validated HSCAN framing with separate JSN and PD-baseline JS allowlists. */
 final class HscanFrameDecoder {
     interface Sink { void record(int function, byte[] data, long receivedAt); }
+    private TelemetryInput.Observer observer;
+    private int discarded;
     private static final int[] HEADER = {255, 11, 142, 1, 139, 199, 1, 0};
     private final byte[] frame = new byte[264];
     private final Sink sink;
@@ -11,6 +13,7 @@ final class HscanFrameDecoder {
     HscanFrameDecoder(Sink sink) { this(sink,HscanProfile.Kind.JSN); }
     HscanFrameDecoder(Sink sink,HscanProfile.Kind profile) { this.sink = sink; this.profile=profile; }
     void reset() { used = 0; }
+    void observe(TelemetryInput.Observer value) { observer = value; }
 
     void accept(byte[] data, int offset, int length, long receivedAt) {
         if (offset < 0 || length < 0 || offset > data.length - length) throw new IndexOutOfBoundsException();
@@ -24,10 +27,17 @@ final class HscanFrameDecoder {
                 batch(receivedAt);
                 used = 0;
             } else {
+                rejected("CHECKSUM");
                 discardFirst();
                 while (used > 0 && !prefix()) discardFirst();
             }
         }
+        if (discarded > 0 && observer != null) observer.discard(discarded);
+        discarded = 0;
+    }
+
+    private void rejected(String reason) {
+        if (observer != null) observer.frame(false, reason, frame[8] & 255, (frame[9] & 255) | ((frame[10] & 255) << 8));
     }
 
     private boolean prefix() {
@@ -35,21 +45,22 @@ final class HscanFrameDecoder {
             if ((frame[i] & 255) != HEADER[i]) return false;
         return true;
     }
-    private void discardFirst() { used--; System.arraycopy(frame, 1, frame, 0, used); }
+    private void discardFirst() { discarded++; used--; System.arraycopy(frame, 1, frame, 0, used); }
 
     private void batch(long receivedAt) {
-        if ((frame[8] & 255) != 0xc7) return;
+        if ((frame[8] & 255) != 0xc7) { rejected("TYPE_NOT_C7"); return; }
         int count = (frame[9] & 255) | ((frame[10] & 255) << 8);
-        if (count > 84) return;
+        if (count > 84) { rejected("COUNT_TOO_LARGE"); return; }
         int offset = 11;
         // Validate the complete batch before publishing any values.
         for (int i = 0; i < count; i++) {
-            if (offset + 2 > 263) return;
+            if (offset + 2 > 263) { rejected("RECORD_SIZE"); return; }
             int size = frame[offset + 1] & 255;
-            if (size < 1 || size > 8 || offset + 2 + size > 263) return;
+            if (size < 1 || size > 8 || offset + 2 + size > 263) { rejected("RECORD_SIZE"); return; }
             offset += 2 + size;
         }
-        for (int i = offset; i < 263; i++) if (frame[i] != 0) return;
+        for (int i = offset; i < 263; i++) if (frame[i] != 0) { rejected("PADDING_NONZERO"); return; }
+        if (observer != null) observer.frame(true, null, frame[8] & 255, count);
         offset = 11;
         for (int i = 0; i < count; i++) {
             int function = frame[offset++] & 255, size = frame[offset++] & 255;
@@ -64,9 +75,10 @@ final class HscanFrameDecoder {
                 accepted=((function==7||function==0x23||function==0x5a||function==0x6e)&&size==8)
                     ||(function==0x53&&size==5);
             }
-            if (accepted) {
+            if (accepted || observer != null) {
                 byte[] value = new byte[size]; System.arraycopy(frame, offset, value, 0, size);
-                sink.record(function, value, receivedAt);
+                if (observer != null) observer.record(function, value.clone(), accepted, accepted ? null : "NOT_IN_PROFILE");
+                if (accepted) sink.record(function, value, receivedAt);
             }
             offset += size;
         }
