@@ -1,7 +1,19 @@
 package org.jsapi.integration.plugin;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.jsapi.core.SignalReading;
 import org.jsapi.integration.telemetry.DctController;
 import org.jsapi.integration.telemetry.DctTransport;
+import org.jsapi.integration.trace.TraceReader;
+import org.jsapi.integration.trace.TraceRecorder;
+import org.jsapi.integration.trace.TraceReplayer;
 import org.jsapi.plugin.VehicleSession;
 import org.jsapi.plugin.VehicleType;
 
@@ -15,9 +27,23 @@ public final class JsApiLifecycleTest {
     private static final class Fake implements DctTransport {
         int registrations, removals, requests;
         Listener listener;
+        /** When set, request() answers from another thread and waits for it, like a Binder service may. */
+        byte[] crossThreadReply;
+        volatile boolean replyFinished;
         public void register(Listener value) { registrations++; listener = value; }
         public void unregister() { removals++; listener = null; }
-        public void request(byte[] header, byte[] payload) { requests++; }
+        public void request(byte[] header, byte[] payload) throws Exception {
+            requests++;
+            final byte[] answer = crossThreadReply;
+            if (answer == null) return;
+            replyFinished = false;
+            Thread reply = new Thread(new Runnable() { public void run() {
+                listener.onReply(answer);
+                replyFinished = true;
+            } });
+            reply.start();
+            reply.join(2000L);
+        }
     }
     private static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
     private static byte[] selector(int value) {
@@ -99,5 +125,296 @@ public final class JsApiLifecycleTest {
         lifecycle.tickDct();
         check(fake.requests == 4 && fake.removals == 4, "closed session remains stopped");
         System.out.println("PASS JsApi lifecycle settings, session close, reverse and ignition");
+    }
+
+    // ---- Frame trace recording ----
+
+    private static byte[] frame(int... body) {
+        byte[] result = new byte[264];
+        int[] prefix = {255, 11, 142, 1, 139, 199, 1, 0};
+        for (int i = 0; i < prefix.length; i++) result[i] = (byte) prefix[i];
+        for (int i = 0; i < body.length; i++) result[8 + i] = (byte) body[i];
+        for (int i = 0; i < 263; i++) result[263] ^= result[i];
+        return result;
+    }
+
+    private static final class Rig {
+        final Time time = new Time();
+        final Fake fake = new Fake();
+        final VehicleSession session;
+        final JsApi.ReaderLifecycle lifecycle;
+        final List<String> signals = new ArrayList<String>();
+        long free = Long.MAX_VALUE;
+
+        Rig(VehicleType type, boolean eligible, boolean dctSetting) {
+            VehicleSession.Settings settings = VehicleSession.Settings.profileDefaults(false)
+                    .withTransmissionType(VehicleSession.Settings.TransmissionType.DCT)
+                    .withDctTemperatureEnabled(dctSetting);
+            session = new VehicleSession(type, settings, time, false);
+            session.setStatus(eligible ? VehicleSession.Mode.NORMAL : VehicleSession.Mode.LIMITED,
+                    eligible ? null : "test limited");
+            lifecycle = new JsApi.ReaderLifecycle(null, session, type, eligible, fake, time, false);
+            session.attachLifecycle(lifecycle);
+            for (String id : new String[] {"transmission.selector", "transmission.gear", "drive.mode", "engine.rpm",
+                    "vehicle.speed", "experimental.fuel_economy", "transmission.type",
+                    "transmission.dct_temperature.odd", "transmission.dct_temperature.even"}) {
+                session.subscribeSignal(id, new VehicleSession.SignalListener() {
+                    public void onSignal(SignalReading<?> r) {
+                        signals.add(r.getSignalId() + "=" + r.getValue() + " " + r.getSourceId() + " " + r.getReceivedAtMillis());
+                    }
+                });
+            }
+        }
+        TraceRecorder.Config config() {
+            return new TraceRecorder.Config(new TraceRecorder.SpaceProbe() {
+                public long usableBytes(File directory) { return free; }
+            });
+        }
+        TraceRecorder start(File directory, TraceRecorder.Config config) throws IOException {
+            return JsApi.startTrace(session, directory, null, config);
+        }
+        void reply() {
+            byte[] reply = new byte[36];
+            reply[0] = 0x62; reply[1] = 1; reply[2] = (byte) 0xa4; reply[33] = 60; reply[35] = 70;
+            fake.listener.onReply(reply);
+        }
+    }
+
+    private static TraceReader.Trace read(File file) throws IOException {
+        FileInputStream in = new FileInputStream(file);
+        try { return TraceReader.read(in); }
+        finally { in.close(); }
+    }
+
+    /** One compact line per input: path/id, plus the reason when gated. */
+    private static List<String> inputs(TraceReader.Trace trace) {
+        List<String> result = new ArrayList<String>();
+        for (Map<String, Object> record : trace.records) if ("in".equals(record.get("rec")))
+            result.add(record.get("path") + "/" + record.get("id")
+                    + (record.get("reason") == null ? "" : ":" + record.get("reason")));
+        return result;
+    }
+
+    private static String refusal(Rig rig, File directory) throws IOException {
+        try { rig.start(directory, rig.config()); }
+        catch (TraceRecorder.RefusedException e) { return e.getCode(); }
+        return null;
+    }
+
+    private static void drive(Rig rig) {
+        Time time = rig.time;
+        JsApi.ReaderLifecycle life = rig.lifecycle;
+        byte[] selector = selector(6);
+        life.acceptHscan(java.util.Arrays.copyOfRange(selector, 100, 264), ++time.now);
+        rig.reply();
+        byte[] gear = new byte[19]; gear[4] = 2;
+        life.acceptHscan(selector(0), ++time.now);
+        life.acceptHscan(selector(5), ++time.now);
+        life.acceptHscan(frame(0xc7, 1, 0, 4, 8, 0, 0, 0, 0, 0, 0x30), ++time.now);
+        life.acceptNMode("units", new byte[] {0, 0, 0}, ++time.now);
+        life.acceptMicom(42, ++time.now);
+        life.acceptHscan(frame(0xc7, 1, 0, 0x22, 6, 50, 0), ++time.now);
+        life.acceptNMode("rpm", new byte[] {(byte) 128, 0x3e, (byte) 0x80, (byte) 128, 83, 89, (byte) 204, (byte) 128}, ++time.now);
+        life.acceptAdditional(gear, ++time.now);
+        life.acceptRearView(1);
+        life.acceptRearView(0);
+        time.now += 4000; life.tickDct();
+        time.now += 100; rig.reply();
+        time.now += 4000; life.tickDct();
+        time.now += 2600; life.tickDct();   // reply timeout, no new request yet
+        time.now += 3600; life.tickDct();
+        time.now += 100; rig.reply();
+        life.disconnectHscan();
+        life.acceptIgnition(false, false);
+        life.acceptHscan(selector(0), ++time.now);
+        time.now += 5000;
+        life.acceptIgnition(true, false);
+        life.acceptHscan(selector(7), ++time.now);
+        life.tickDct();
+        time.now += 100; rig.reply();
+    }
+
+    private static Rig prepared() {
+        Rig rig = new Rig(VehicleType.JS_KR, true, true);
+        rig.lifecycle.acceptIgnition(true, false);
+        rig.lifecycle.tickDct();            // request sent before any trace
+        rig.lifecycle.acceptHscan(java.util.Arrays.copyOfRange(selector(6), 0, 100), ++rig.time.now);
+        rig.lifecycle.acceptRearView(0);
+        return rig;
+    }
+
+    private static void recordAndReplay(File root) throws IOException {
+        Rig plain = prepared();
+        drive(plain);
+        Rig traced = prepared();
+        TraceRecorder recorder = traced.start(new File(root, "replay"), traced.config());
+        drive(traced);
+        recorder.marker("IDLE_P");
+        try { recorder.marker("free text"); throw new AssertionError("free marker"); }
+        catch (IllegalArgumentException expected) { }
+        recorder.stop();
+        check(plain.signals.equals(traced.signals) && plain.fake.requests == traced.fake.requests,
+                "tracing changed behaviour " + plain.signals + " / " + traced.signals);
+        TraceRecorder.Status status = recorder.status();
+        check(status.isFinished() && !status.isFailed() && "USER_STOP".equals(status.getEndReason()), "stopped");
+        TraceReader.Trace trace = read(status.getFile());
+        TraceReplayer.Report report = TraceReplayer.replay(trace);
+        check(trace.complete && report.matches() && report.count(TraceReplayer.Verdict.ORDER_DIFF) == 0
+                && report.count(TraceReplayer.Verdict.MATCH) > 20 && report.count(TraceReplayer.Verdict.EXCLUDED) > 0,
+                report.text());
+        List<String> in = inputs(trace);
+        int at = in.indexOf("nmode/units");
+        check(at >= 0 && in.subList(at, at + 7).equals(java.util.Arrays.asList("nmode/units", "micom/speed",
+                "hscan/chunk", "nmode/rpm", "nmode/additional", "oem/rear_view", "oem/rear_view")), "order " + in);
+        for (String expected : new String[] {"oem/dct_reply:BEFORE_TRACE", "oem/dct_reply", "oem/dct_request",
+                "ctl/tick", "ctl/dct_enabled", "ctl/transmission_query", "ctl/disconnect_hscan", "ctl/reset",
+                "oem/ignition", "hscan/chunk:IGNITION_OFF"}) check(in.contains(expected), expected + " " + in);
+        check(trace.records.toString().contains("transmission.dct_temperature.even"), "dct result");
+    }
+
+    private static void gatedAndSettingOff(File root) throws IOException {
+        Rig pd = new Rig(VehicleType.PD_KR, true, false);
+        pd.lifecycle.acceptIgnition(true, false);
+        TraceRecorder recorder = pd.start(new File(root, "pd"), pd.config());
+        pd.lifecycle.acceptNMode("units", new byte[] {0, 0, 0}, ++pd.time.now);
+        recorder.stop();
+        check(inputs(read(recorder.status().getFile())).contains("nmode/units:PROFILE_SKIPPED"), "PD units");
+
+        Rig limited = new Rig(VehicleType.JS_KR, false, true);
+        recorder = limited.start(new File(root, "limited"), limited.config());
+        limited.lifecycle.acceptHscan(selector(0), ++limited.time.now);
+        limited.lifecycle.acceptRearView(1);
+        limited.lifecycle.tickDct();
+        recorder.stop();
+        List<String> in = inputs(read(recorder.status().getFile()));
+        check(in.equals(java.util.Arrays.asList("hscan/chunk:NOT_ELIGIBLE", "oem/rear_view:NOT_ELIGIBLE")), "limited " + in);
+
+        Rig off = new Rig(VehicleType.JS_KR, true, false);
+        off.lifecycle.acceptIgnition(true, false);
+        recorder = off.start(new File(root, "dct-off"), off.config());
+        for (int i = 0; i < 10; i++) { off.time.now += 4000; off.lifecycle.tickDct(); }
+        recorder.stop();
+        in = inputs(read(recorder.status().getFile()));
+        check(off.fake.requests == 0 && off.fake.registrations == 0 && !in.contains("oem/dct_request")
+                && !in.contains("ctl/dct_enabled"), "setting off " + in);
+    }
+
+    private static void limitsAndEnds(File root) throws IOException {
+        Rig rig = new Rig(VehicleType.JS_KR, true, false);
+        rig.lifecycle.acceptIgnition(true, false);
+        File directory = new File(root, "limits");
+
+        TraceRecorder recorder = rig.start(directory, rig.config().withMaxDurationMillis(1000));
+        check("ALREADY_RUNNING".equals(refusal(rig, directory)), "second recording");
+        rig.time.now += 1000;
+        rig.lifecycle.acceptHscan(selector(0), rig.time.now);
+        recorder.poll();
+        check("TIME_LIMIT".equals(recorder.status().getEndReason()) && recorder.status().isFinished()
+                && !inputs(read(recorder.status().getFile())).contains("hscan/chunk"), "time limit");
+
+        recorder = rig.start(directory, rig.config().withMaxBytes(4000));
+        for (int i = 0; i < 10; i++) rig.lifecycle.acceptHscan(selector(0), ++rig.time.now);
+        recorder.poll();
+        check("SIZE_LIMIT".equals(recorder.status().getEndReason()) && recorder.status().getDroppedEvents() > 0, "size limit");
+
+        recorder = rig.start(directory, rig.config());
+        rig.free = (32L << 20) * 2 - 1;
+        recorder.poll();
+        check("STORAGE_LOW".equals(recorder.status().getEndReason()), "running out of space");
+        rig.free = (32L << 20) * 4 - 1;
+        check("STORAGE_LOW".equals(refusal(rig, directory)), "start without space");
+        rig.free = Long.MAX_VALUE;
+
+        recorder = rig.start(directory, rig.config());
+        rig.lifecycle.acceptIgnition(false, false);
+        rig.time.now += 5000; recorder.poll();
+        rig.lifecycle.acceptIgnition(true, false);
+        rig.time.now += 20000; recorder.poll();
+        check(recorder.status().getEndReason() == null, "ignition back within the grace period");
+        rig.lifecycle.acceptIgnition(false, false);
+        rig.time.now += 9999; recorder.poll();
+        check(recorder.status().getEndReason() == null, "grace period");
+        rig.time.now += 1; recorder.poll();
+        check("IGNITION_OFF".equals(recorder.status().getEndReason()) && recorder.status().isFinished(), "ignition end");
+
+        recorder = rig.start(directory, rig.config());
+        recorder.stop();
+        check("RETENTION_FULL".equals(refusal(rig, directory)), "sixth file");
+
+        recorder = rig.start(new File(root, "closed"), rig.config());
+        rig.session.close();
+        check("SESSION_CLOSED".equals(recorder.status().getEndReason()) && recorder.status().isFinished()
+                && read(recorder.status().getFile()).complete, "session close");
+        check("SESSION_CLOSED".equals(refusal(rig, new File(root, "closed"))), "closed session");
+    }
+
+    private static void headerAndRecovery(File root) throws IOException {
+        Rig rig = new Rig(VehicleType.JS_KR, true, false);
+        rig.lifecycle.acceptIgnition(true, false);
+        Map<String, Object> fields = new HashMap<String, Object>();
+        fields.put("build.product", "js_kr");
+        fields.put("build.serial", "SECRET-SERIAL");
+        fields.put("android_id", "SECRET-ID");
+        fields.put("profile", "PD_KR");
+        fields.put("app.apk_sha256", "SECRET-not-a-hash");
+        fields.put("vehicle_note.market", "SECRET place");
+        File directory = new File(root, "recovery");
+        TraceRecorder recorder = JsApi.startTrace(rig.session, directory, fields, rig.config());
+        rig.lifecycle.acceptHscan(selector(0), ++rig.time.now);
+        rig.lifecycle.acceptHscan(selector(5), ++rig.time.now);
+        recorder.poll();
+        check(TraceRecorder.recover(directory).isEmpty() && recorder.status().getFile().isFile(), "active file kept");
+
+        // What a killed process leaves: the flushed lines and a cut one.
+        File left = new File(root, "left");
+        check(left.mkdirs(), "directory");
+        File partial = new File(left, "trace-killed.jsonl.partial");
+        FileInputStream in = new FileInputStream(recorder.status().getFile());
+        FileOutputStream out = new FileOutputStream(partial);
+        byte[] buffer = new byte[4096];
+        for (int count; (count = in.read(buffer)) >= 0;) out.write(buffer, 0, count);
+        out.write("{\"rec\":\"in\",\"se".getBytes("UTF-8"));
+        in.close(); out.close();
+        List<File> recovered = TraceRecorder.recover(left);
+        check(recovered.size() == 1 && !partial.exists(), "recovered");
+        TraceReader.Trace trace = read(recovered.get(0));
+        check(!trace.complete && "RECOVERED".equals(trace.footer.get("end")) && TraceReplayer.replay(trace).matches()
+                && inputs(trace).contains("hscan/chunk"), "recovered trace");
+        check("js_kr".equals(trace.header.get("build.product")) && "JS_KR".equals(trace.header.get("profile")), "header");
+        String text = trace.header.toString();
+        check(!text.contains("SECRET") && !text.contains("serial") && !text.contains("android_id")
+                && String.valueOf(trace.header.get("created_utc_date")).matches("\\d{4}-\\d\\d-\\d\\d"), text);
+        recorder.stop();
+    }
+
+    /** A reply delivered on another thread during the request must not wait for inputLock. */
+    private static void crossThreadReply(File root) throws IOException {
+        Rig rig = new Rig(VehicleType.JS_KR, true, true);
+        rig.lifecycle.acceptIgnition(true, false);
+        TraceRecorder recorder = rig.start(new File(root, "cross-thread"), rig.config());
+        byte[] reply = new byte[36];
+        reply[0] = 0x62; reply[1] = 1; reply[2] = (byte) 0xa4; reply[33] = 60; reply[35] = 70;
+        rig.fake.crossThreadReply = reply;
+        rig.time.now += 4000;
+        rig.lifecycle.tickDct();
+        check(rig.fake.requests == 1 && rig.fake.replyFinished, "traced DCT request blocked a cross-thread reply");
+        check(rig.session.getSignal("transmission.dct_temperature.odd").getValue() != null, "cross-thread reply applied");
+        recorder.stop();
+        TraceReader.Trace trace = read(recorder.status().getFile());
+        List<String> in = inputs(trace);
+        int request = in.indexOf("oem/dct_request"), answer = in.indexOf("oem/dct_reply");
+        check(request >= 0 && answer > request, "request recorded before its reply " + in);
+        check(TraceReplayer.replay(trace).matches(), TraceReplayer.replay(trace).text());
+    }
+
+    /** @param args a new directory for trace files */
+    public static void main(String[] args) throws IOException {
+        File root = new File(args[0]);
+        recordAndReplay(root);
+        gatedAndSettingOff(root);
+        limitsAndEnds(root);
+        headerAndRecovery(root);
+        crossThreadReply(root);
+        System.out.println("PASS JsApi frame trace recording, limits, recovery and replay");
     }
 }

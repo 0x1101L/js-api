@@ -4,9 +4,15 @@ import android.content.Context;
 import android.os.Build;
 import android.os.SystemClock;
 import com.hkmc.VehicleInfoManager;
+import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.net.SocketTimeoutException;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import org.jsapi.core.SignalReading;
 import org.jsapi.core.SignalState;
 import org.jsapi.micom.MicomReadClient;
@@ -19,12 +25,38 @@ import org.jsapi.integration.telemetry.DctTransport;
 import org.jsapi.integration.oem.DctBinderTransport;
 import org.jsapi.integration.oem.NModeInput;
 import org.jsapi.integration.oem.PgsInput;
+import org.jsapi.integration.trace.TraceCapture;
+import org.jsapi.integration.trace.TraceRecorder;
 import org.jsapi.plugin.VehicleSession;
 import org.jsapi.plugin.VehicleType;
 
 /** Read-only candidate transports; eligibility does not establish OEM ABI or vehicle compatibility. */
 public final class JsApi {
     private JsApi() { }
+
+    /** Weak on both sides: the session itself keeps its lifecycle alive. */
+    private static final Map<VehicleSession, WeakReference<ReaderLifecycle>> LIFECYCLES =
+            new WeakHashMap<VehicleSession, WeakReference<ReaderLifecycle>>();
+
+    /**
+     * Diagnostic only, not an app contract. Starts recording the raw inputs of a session opened by
+     * {@link #open} and what the decoder made of them. It sends nothing to the vehicle. The recording
+     * ends by {@link TraceRecorder#stop}, a limit, ignition off or closing the session.
+     *
+     * @param directory app-private directory for the trace files
+     * @param headerFields app and build values; only the allow-listed keys are written
+     * @throws TraceRecorder.RefusedException ALREADY_RUNNING, SESSION_CLOSED, RETENTION_FULL or STORAGE_LOW
+     */
+    public static TraceRecorder startTrace(VehicleSession session, File directory, Map<String, ?> headerFields,
+            TraceRecorder.Config config) throws IOException {
+        ReaderLifecycle lifecycle;
+        synchronized (LIFECYCLES) {
+            WeakReference<ReaderLifecycle> reference = LIFECYCLES.get(session);
+            lifecycle = reference == null ? null : reference.get();
+        }
+        if (lifecycle == null) throw new IllegalArgumentException("session was not opened by JsApi");
+        return lifecycle.startTrace(directory, headerFields, config);
+    }
 
     /** Null means the basic profile checks pass, not that the firmware or transport is verified. */
     public static String eligibilityReason(int sdk, String product, VehicleType type) {
@@ -82,6 +114,15 @@ public final class JsApi {
         private volatile HscanMuxReader reader;
         private Thread worker;
         private Thread ticker;
+        private volatile TraceRecorder trace;
+        private final Object traceStartLock = new Object();
+        // Written under inputLock.
+        private final TraceCapture capture = new TraceCapture();
+        private Integer lastRearView;
+        private boolean dctEnabled;
+        // Ticker thread only: tick start time and whether its request was already recorded.
+        private long dctTickAt;
+        private boolean dctTickRecorded;
 
         ReaderLifecycle(Context context, final VehicleSession session, VehicleType type, boolean eligible) {
             this(context, session, type, eligible, new DctBinderTransport(), new DctController.Clock() {
@@ -98,15 +139,18 @@ public final class JsApi {
             this.startWorkers = startWorkers;
             decoder = eligible ? new TelemetryInput(type, new TelemetryInput.StateSink() {
                 public void onSignal(String id, Object value, String unit, String source, long time) {
+                    if (Thread.holdsLock(inputLock)) capture.onSignal(id, value, unit, source, time);
                     if (!session.isClosed()) try { session.acceptSignal(SignalReading.available(id, value, null, unit, source, time), true); } catch (IllegalStateException ignored) { }
                 }
                 public void onUnavailable(String id, String source, long time) {
+                    if (Thread.holdsLock(inputLock)) capture.onUnavailable(id, source, time);
                     if (!session.isClosed()) try { session.acceptSignal(SignalReading.unavailable(id, source, time, SignalState.NOT_RECEIVED, null, null), true); } catch (IllegalStateException ignored) { }
                 }
             }) : null;
-            dct = eligible && type == VehicleType.JS_KR ? new DctController(transport, clock,
+            dct = eligible && type == VehicleType.JS_KR ? new DctController(observed(transport), clock,
                 new DctController.Sink() {
                     public void onTemperature(String id, Float value, long at) {
+                        if (Thread.holdsLock(inputLock)) capture.onTemperature(id, value, at);
                         if (session.isClosed()) return;
                         try {
                             if (value == null) session.acceptSignal(SignalReading.unavailable(id, "dct", at, SignalState.NOT_RECEIVED, null, null), true);
@@ -121,7 +165,137 @@ public final class JsApi {
                     } catch (IllegalStateException ignored) { }
                 }
             });
+            synchronized (LIFECYCLES) { LIFECYCLES.put(session, new WeakReference<ReaderLifecycle>(this)); }
         }
+
+        private TraceRecorder startTrace(File directory, Map<String, ?> headerFields, TraceRecorder.Config config)
+                throws IOException {
+            synchronized (traceStartLock) {
+                if (closed || session.isClosed()) throw new TraceRecorder.RefusedException("SESSION_CLOSED");
+                if (trace != null && trace.isActive()) throw new TraceRecorder.RefusedException("ALREADY_RUNNING");
+                VehicleSession.Status status = session.getStatus();
+                TraceRecorder recorder = TraceRecorder.open(directory, headerFields, type.name(), status.getMode().name(),
+                        status.getReason(), clock, config, startWorkers);
+                synchronized (inputLock) {
+                    long now = clock.now();
+                    traceSetting(recorder, now);
+                    recorder.barrier(now);
+                    if (ignitionOn != null) recorder.input(now, "oem", "ignition_initial",
+                            new byte[] { (byte) (ignitionOn.booleanValue() ? 1 : 0) }, ignitionOn, null, null);
+                    if (lastRearView != null) recorder.input(now, "oem", "rear_view", int32(lastRearView.intValue()),
+                            lastRearView, null, null);
+                    if (dctEnabled) recorder.dctEnabled(now, true, null);
+                    if (decoder != null) decoder.setObserver(capture);
+                    trace = recorder;
+                    if (decoder != null && type == VehicleType.JS_KR) queryTransmission(selection(session.getSettings()), now);
+                }
+                // close() may have run before the recorder was published.
+                if (closed) recorder.end("SESSION_CLOSED");
+                return recorder;
+            }
+        }
+
+        /** The running recorder, or null. Call under inputLock. */
+        private TraceRecorder tracing() {
+            TraceRecorder current = trace;
+            if (current != null && current.isActive()) return current;
+            if (current != null) {
+                // A finished trace must leave the session on its untraced paths.
+                trace = null;
+                if (decoder != null) decoder.setObserver(null);
+            }
+            return null;
+        }
+
+        /** Lock-free check used to skip trace work entirely when no trace is running. */
+        private boolean traceRunning() {
+            TraceRecorder current = trace;
+            return current != null && current.isActive();
+        }
+
+        private void traceSetting(TraceRecorder recorder, long at) {
+            VehicleSession.Settings settings = session.getSettings();
+            recorder.setting(at, settings.getTransmissionType().name(), settings.isDctTemperatureEnabled(), settings.isRawEnabled());
+        }
+
+        private static byte[] int32(int value) {
+            return new byte[] { (byte)(value >>> 24), (byte)(value >>> 16), (byte)(value >>> 8), (byte)value };
+        }
+
+        private static int selection(VehicleSession.Settings settings) {
+            return settings.getTransmissionType() == VehicleSession.Settings.TransmissionType.DCT ? 1
+                    : settings.getTransmissionType() == VehicleSession.Settings.TransmissionType.MANUAL ? 2 : 0;
+        }
+
+        private String queryTransmission(int selected, long at) {
+            TraceRecorder live = tracing();
+            if (live == null) return decoder.transmissionType(selected, at);
+            List<TraceCapture.Event> previous = capture.begin();
+            String value = null;
+            List<TraceCapture.Event> events;
+            try {
+                value = decoder.transmissionType(selected, at);
+                capture.value("transmission.type", value);
+            } finally { events = capture.end(previous); }
+            live.transmissionQuery(at, selected, value, events);
+            return value;
+        }
+
+        /** Call under inputLock; refreshDct() unregisters the transport after releasing it. */
+        private void setDct(boolean enabled) {
+            dctEnabled = enabled && !closed;
+            TraceRecorder live = tracing();
+            if (live == null) { dct.setEnabledDeferred(enabled); return; }
+            List<TraceCapture.Event> previous = capture.begin();
+            List<TraceCapture.Event> events;
+            try { dct.setEnabledDeferred(enabled); }
+            finally { events = capture.end(previous); }
+            live.dctEnabled(clock.now(), enabled, events);
+        }
+
+        /** Passes every call through unchanged and remembers requests and replies for a running trace. */
+        private DctTransport observed(final DctTransport transport) {
+            return new DctTransport() {
+                public void register(final Listener listener) throws Exception {
+                    transport.register(new Listener() {
+                        public void onReply(byte[] response) { dctReply(listener, response); }
+                    });
+                }
+                public void request(byte[] header, byte[] payload) throws Exception {
+                    // Record before sending, then send with no lock held: a reply may arrive on
+                    // another thread before request() returns and must be recorded after it.
+                    if (traceRunning()) {
+                        byte[] sent = Arrays.copyOf(header, header.length + payload.length);
+                        System.arraycopy(payload, 0, sent, header.length, payload.length);
+                        synchronized (inputLock) {
+                            TraceRecorder live = tracing();
+                            if (live != null) {
+                                live.dctTick(dctTickAt, sent, Collections.<TraceCapture.Event>emptyList());
+                                dctTickRecorded = true;
+                            }
+                        }
+                    }
+                    transport.request(header, payload);
+                }
+                public void unregister() throws Exception { transport.unregister(); }
+            };
+        }
+
+        private void dctReply(DctTransport.Listener listener, byte[] response) {
+            if (!traceRunning()) { listener.onReply(response); return; }
+            synchronized (inputLock) {
+                TraceRecorder live = tracing();
+                if (live == null) { listener.onReply(response); return; }
+                long at = clock.now();
+                List<TraceCapture.Event> previous = capture.begin();
+                List<TraceCapture.Event> events;
+                try { listener.onReply(response); }
+                finally { events = capture.end(previous); }
+                live.dctReply(at, response == null ? new byte[0] : response,
+                        live.dctReplyExpected() ? events : null);
+            }
+        }
+
         public void start() {
             if (!startWorkers) return;
             worker = new Thread(this, "jsapi-hscan-reader"); worker.setDaemon(true); worker.start();
@@ -187,14 +361,19 @@ public final class JsApi {
                         } catch (IllegalStateException ignored) { }
                     }
                     if (current != null && decoder != null && !session.isClosed()) {
-                        synchronized (inputLock) {
-                            decoder.disconnectHscan();
-                            try { session.invalidateSource("hscan"); } catch (IllegalStateException ignored) { }
-                            try { session.invalidateSource("derived.fuel"); } catch (IllegalStateException ignored) { }
-                        }
+                        disconnectHscan();
                     }
                 }
                 if (!closed) try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
+            }
+        }
+        void disconnectHscan() {
+            synchronized (inputLock) {
+                decoder.disconnectHscan();
+                TraceRecorder live = tracing();
+                if (live != null) live.input(clock.now(), "ctl", "disconnect_hscan", null, null, null, null);
+                try { session.invalidateSource("hscan"); } catch (IllegalStateException ignored) { }
+                try { session.invalidateSource("derived.fuel"); } catch (IllegalStateException ignored) { }
             }
         }
         private void refreshTransmissionType() {
@@ -202,25 +381,31 @@ public final class JsApi {
             synchronized (inputLock) {
                 VehicleSession.Settings.TransmissionType setting = session.getSettings().getTransmissionType();
                 int selected = setting == VehicleSession.Settings.TransmissionType.DCT ? 1 : setting == VehicleSession.Settings.TransmissionType.MANUAL ? 2 : 0;
-                long now = SystemClock.elapsedRealtime();
-                String value = decoder.transmissionType(selected, now);
+                long now = clock.now();
+                String value = queryTransmission(selected, now);
                 if (!value.equals(lastTransmissionType)) {
                     session.acceptSignal(SignalReading.available("transmission.type", value, null, "", "derived.transmission", now), true);
                     lastTransmissionType = value;
                 }
             }
         }
-        public void onSettingsChanged() { refreshDct(); }
+        public void onSettingsChanged() {
+            synchronized (inputLock) {
+                TraceRecorder live = tracing();
+                if (live != null) traceSetting(live, clock.now());
+            }
+            refreshDct();
+        }
         private void refreshDct() {
             if (dct == null) return;
             synchronized (inputLock) {
                 VehicleSession.Settings settings = session.getSettings();
-                int selection = settings.getTransmissionType() == VehicleSession.Settings.TransmissionType.DCT ? 1
-                        : settings.getTransmissionType() == VehicleSession.Settings.TransmissionType.MANUAL ? 2 : 0;
-                String transmission = decoder.transmissionType(selection, clock.now());
-                dct.setEnabled(DctController.permits(!closed && !session.isClosed(), Boolean.TRUE.equals(ignitionOn),
+                String transmission = queryTransmission(selection(settings), clock.now());
+                setDct(DctController.permits(!closed && !session.isClosed(), Boolean.TRUE.equals(ignitionOn),
                         type == VehicleType.JS_KR, settings, transmission));
             }
+            // Binder unregistration runs outside inputLock.
+            dct.flushUnregister();
         }
         private boolean needsHscan() {
             return session.isRawEnabled() || eligible && Boolean.TRUE.equals(ignitionOn);
@@ -228,8 +413,13 @@ public final class JsApi {
 
         private void report(String id, boolean ok, String code) {
             if (closed || session.isClosed()) return;
+            if (traceRunning()) synchronized (inputLock) {
+                TraceRecorder live = tracing();
+                String path = id.substring(0, id.indexOf('.'));
+                if (live != null) live.connection(clock.now(), "ignition".equals(path) ? "oem" : path, ok, code);
+            }
             try {
-                long at = SystemClock.elapsedRealtime();
+                long at = clock.now();
                 if (ok) session.acceptSignal(SignalReading.available(id, Boolean.TRUE, null, null, "transport", at), false);
                 else session.acceptSignal(SignalReading.unavailable(id, "transport", at,
                         "PERMISSION_DENIED".equals(code) ? SignalState.PERMISSION_DENIED : SignalState.ERROR, code,
@@ -253,24 +443,88 @@ public final class JsApi {
                 catch (RuntimeException ignored) { /* PGS permission and availability are unverified. */ }
             } }, "jsapi-pgs-setup"); setup.setDaemon(true); setup.start();
         }
+        /** Why the decoder is not given an input, or null. */
+        private String gate() {
+            if (closed || session.isClosed()) return "SESSION_CLOSED";
+            if (decoder == null) return "NOT_ELIGIBLE";
+            return Boolean.TRUE.equals(ignitionOn) ? null : "IGNITION_OFF";
+        }
         void acceptRearView(int view) {
             synchronized (inputLock) {
-                if (!closed && !session.isClosed()) decoder.onRearView(view, clock.now());
+                long at = clock.now();
+                String reason = closed || session.isClosed() ? "SESSION_CLOSED" : decoder == null ? "NOT_ELIGIBLE" : null;
+                TraceRecorder live = tracing();
+                List<TraceCapture.Event> previous = live == null ? null : capture.begin();
+                List<TraceCapture.Event> events = null;
+                try {
+                    if (reason == null) { lastRearView = Integer.valueOf(view); decoder.onRearView(view, at); }
+                } finally { if (live != null) events = capture.end(previous); }
+                if (live != null) live.input(at, "oem", "rear_view", int32(view), Integer.valueOf(view), reason, events);
             }
         }
         void acceptHscan(byte[] payload, long at) {
             synchronized (inputLock) {
-                if (!closed && !session.isClosed() && decoder != null && Boolean.TRUE.equals(ignitionOn))
-                    decoder.onHscanBytes(payload, at);
+                String reason = gate();
+                TraceRecorder live = tracing();
+                List<TraceCapture.Event> previous = live == null ? null : capture.begin();
+                List<TraceCapture.Event> events = null;
+                try {
+                    if (reason == null) decoder.onHscanBytes(payload, at);
+                } finally { if (live != null) events = capture.end(previous); }
+                if (live != null) live.input(at, "hscan", "chunk", payload, null, reason, events);
             }
         }
-        void acceptAdditional(byte[] payload, long at) {
+        void acceptNMode(String kind, byte[] payload, long at) {
+            boolean known = "rpm".equals(kind) || "gforce".equals(kind) || "temperatures".equals(kind)
+                    || "units".equals(kind) || "additional".equals(kind) || "wheels".equals(kind);
+            if (!known) return;
             synchronized (inputLock) {
-                if (!closed && !session.isClosed() && Boolean.TRUE.equals(ignitionOn))
-                    decoder.onNModeAdditional(payload, at);
+                String reason = gate();
+                if (reason == null && type == VehicleType.PD_KR && "units".equals(kind)) reason = "PROFILE_SKIPPED";
+                TraceRecorder live = tracing();
+                List<TraceCapture.Event> previous = live == null ? null : capture.begin();
+                List<TraceCapture.Event> events = null;
+                try {
+                    if (reason == null) {
+                        if ("rpm".equals(kind)) decoder.onNModeRpm(payload, at);
+                        else if ("gforce".equals(kind)) decoder.onNModeGforce(payload, at);
+                        else if ("temperatures".equals(kind)) decoder.onNModeTemperatures(payload, at);
+                        else if ("units".equals(kind)) decoder.onNModeUnits(payload, at);
+                        else if ("additional".equals(kind)) decoder.onNModeAdditional(payload, at);
+                        else decoder.onNModeWheels(payload, at);
+                    }
+                } finally { if (live != null) events = capture.end(previous); }
+                if (live != null) live.input(at, "nmode", kind, payload, null, reason, events);
             }
         }
-        void tickDct() { refreshDct(); if (dct != null) dct.tick(); }
+        void acceptAdditional(byte[] payload, long at) { acceptNMode("additional", payload, at); }
+        void acceptMicom(int speed, long at) {
+            synchronized (inputLock) {
+                String reason = gate();
+                TraceRecorder live = tracing();
+                List<TraceCapture.Event> previous = live == null ? null : capture.begin();
+                List<TraceCapture.Event> events = null;
+                try {
+                    if (reason == null) decoder.onMicomSpeed(speed, at);
+                } finally { if (live != null) events = capture.end(previous); }
+                if (live != null) live.input(at, "micom", "speed", int32(speed), Integer.valueOf(speed), reason, events);
+            }
+        }
+        void tickDct() {
+            refreshDct();
+            if (dct == null) return;
+            if (!traceRunning()) { dct.tick(); return; }
+            // Never hold inputLock across tick(): it may make a blocking Binder request.
+            // tick() itself emits no signals; a sent request is recorded by observed().
+            dctTickAt = clock.now();
+            dctTickRecorded = false;
+            dct.tick();
+            if (dctTickRecorded) return;
+            synchronized (inputLock) {
+                TraceRecorder live = tracing();
+                if (live != null) live.dctTick(dctTickAt, null, Collections.<TraceCapture.Event>emptyList());
+            }
+        }
         private void startNMode() {
             Thread setup = new Thread(new Runnable() { public void run() {
                 try {
@@ -280,15 +534,7 @@ public final class JsApi {
                             long at = SystemClock.elapsedRealtime();
                             try {
                                 session.acceptRaw("nmode", kind, payload, at);
-                                synchronized (inputLock) {
-                                    if (!Boolean.TRUE.equals(ignitionOn)) return;
-                                    if ("rpm".equals(kind)) decoder.onNModeRpm(payload, at);
-                                    else if ("gforce".equals(kind)) decoder.onNModeGforce(payload, at);
-                                    else if ("temperatures".equals(kind)) decoder.onNModeTemperatures(payload, at);
-                                    else if ("units".equals(kind) && type != VehicleType.PD_KR) decoder.onNModeUnits(payload, at);
-                                    else if ("additional".equals(kind)) acceptAdditional(payload, at);
-                                    else if ("wheels".equals(kind)) decoder.onNModeWheels(payload, at);
-                                }
+                                acceptNMode(kind, payload, at);
                             } catch (IllegalStateException ignored) { }
                         }
                     });
@@ -316,6 +562,10 @@ public final class JsApi {
                         Object result = getStatus.invoke(service);
                         if (!(result instanceof Integer) || (((Integer) result).intValue() != 0 && ((Integer) result).intValue() != 1))
                             throw new IllegalStateException("unknown restriction value");
+                        if (traceRunning()) synchronized (inputLock) {
+                            TraceRecorder live = tracing();
+                            if (live != null) live.restriction(clock.now(), ((Integer) result).intValue());
+                        }
                         if (!session.isClosed()) session.acceptSignal(SignalReading.available("vehicle.display_restriction",
                                 Boolean.valueOf(((Integer) result).intValue() == 1), result, null,
                                 "regulation", SystemClock.elapsedRealtime()), false);
@@ -342,9 +592,7 @@ public final class JsApi {
                             try {
                                 byte[] raw = new byte[] { (byte)(speed >>> 24), (byte)(speed >>> 16), (byte)(speed >>> 8), (byte)speed };
                                 session.acceptRaw("micom", "speed_int32_be", raw, at);
-                                synchronized (inputLock) {
-                                    if (Boolean.TRUE.equals(ignitionOn)) decoder.onMicomSpeed(speed, at);
-                                }
+                                acceptMicom(speed, at);
                             } catch (IllegalStateException ignored) { }
                         }
                         public void onGearStatus(int gear) { }
@@ -402,11 +650,14 @@ public final class JsApi {
             synchronized (inputLock) {
                 if (closed || session.isClosed() || (initial && ignitionOn != null)) return;
                 Boolean next = Boolean.valueOf(value);
+                TraceRecorder live = tracing();
+                if (live != null) live.ignition(at, value, initial, null);
                 try {
                     if (!next.equals(ignitionOn)) {
                         ignitionOn = next;
-                        if (!value && dct != null) dct.setEnabled(false);
+                        if (!value && dct != null) setDct(false);
                         decoder.reset();
+                        if (live != null) live.decoderReset(at);
                         session.invalidateVehicleSignals();
                         lastTransmissionType = null;
                     }
@@ -421,6 +672,8 @@ public final class JsApi {
 
         public synchronized void close() {
             closed = true;
+            TraceRecorder current = trace;
+            if (current != null) current.end("SESSION_CLOSED");
             if (dct != null) dct.close();
             if (reader != null) try { reader.close(); } catch (IOException ignored) { }
             if (pgs != null) try { pgs.close(); } catch (RuntimeException ignored) { } catch (LinkageError ignored) { }

@@ -31,10 +31,26 @@ public final class TraceWriter {
         public static Limits defaults() { return new Limits(32L << 20, 4L << 20, 64L << 10, 200); }
     }
 
-    private static final class Group {
-        Map<String, Object> first;
-        List<Map<String, Object>> results;
+    /** One record with its results. The maps are only built when the group is written. */
+    abstract static class Group {
+        final String rec, path, id;
+        final long len, t;
+        final int resultCount;
         long bytes;
+        Group(String rec, String path, String id, long len, long t, int resultCount) {
+            this.rec = rec; this.path = path; this.id = id; this.len = len; this.t = t; this.resultCount = resultCount;
+        }
+        abstract Map<String, Object> first();
+        abstract List<Map<String, Object>> results();
+    }
+    private static Group ready(final Map<String, Object> record, final List<Map<String, Object>> results) {
+        return new Group(String.valueOf(record.get("rec")),
+                record.get("path") == null ? "other" : String.valueOf(record.get("path")),
+                String.valueOf(record.get("id")), number(record, "len"), number(record, "t"),
+                results == null ? 0 : results.size()) {
+            Map<String, Object> first() { return record; }
+            List<Map<String, Object>> results() { return results; }
+        };
     }
     private static final class Gap { long events, bytes, from, to; String path, reason; }
     private static final class Rate { long second = Long.MIN_VALUE, used; }
@@ -74,17 +90,17 @@ public final class TraceWriter {
      * Returns false when dropped; the loss is reported by a later gap record.
      */
     public synchronized boolean offer(Map<String, Object> record, List<Map<String, Object>> results) {
+        return offer(ready(record, results));
+    }
+
+    synchronized boolean offer(Group group) {
         if (finished) throw new IllegalStateException("trace finished");
-        Group group = new Group();
-        group.first = record; group.results = results;
-        long payload = number(record, "len");
-        group.bytes = 128 + payload * 2;
-        if (results != null) group.bytes += results.size() * 128L;
-        long t = number(record, "t");
-        String path = record.get("path") == null ? "other" : String.valueOf(record.get("path"));
+        long payload = group.len, t = group.t;
+        group.bytes = 128 + payload * 2 + group.resultCount * 128L;
+        String path = group.path;
         if (full) return drop(path, payload, t, "SIZE_LIMIT");
-        if ("in".equals(record.get("rec")) && !"ctl".equals(path)) {
-            String key = path + "/" + record.get("id");
+        if ("in".equals(group.rec) && !"ctl".equals(path)) {
+            String key = path + "/" + group.id;
             Rate rate = rates.get(key);
             if (rate == null) rates.put(key, rate = new Rate());
             if (rate.second != t / 1000) { rate.second = t / 1000; rate.used = 0; }
@@ -115,16 +131,23 @@ public final class TraceWriter {
 
     private void queueGaps() {
         for (Gap gap : gaps.values()) {
-            Group group = new Group();
             Map<String, Object> line = new LinkedHashMap<String, Object>();
             line.put("rec", "gap"); line.put("t", Long.valueOf(gap.to)); line.put("path", gap.path);
             line.put("events", Long.valueOf(gap.events)); line.put("bytes", Long.valueOf(gap.bytes));
             line.put("reason", gap.reason);
             line.put("from_t", Long.valueOf(gap.from)); line.put("to_t", Long.valueOf(gap.to));
-            group.first = line;
-            queue.add(group);
+            queue.add(ready(line, null));
         }
         gaps.clear();
+    }
+
+    synchronized long queuedBytes() { return queuedBytes; }
+    /** Uncompressed bytes written so far. */
+    long writtenBytes() { synchronized (writeLock) { return writtenBytes; } }
+    synchronized long droppedEvents() {
+        long total = 0;
+        for (Object reason : drops.values()) total += number(asMap(reason), "events");
+        return total;
     }
 
     /** Writes everything queued so far. */
@@ -145,19 +168,20 @@ public final class TraceWriter {
         long cause = seq;
         List<byte[]> lines = new ArrayList<byte[]>();
         List<Map<String, Object>> records = new ArrayList<Map<String, Object>>();
-        records.add(withSeq(group.first, seq, -1));
-        if (group.results != null)
-            for (Map<String, Object> result : group.results) records.add(withSeq(result, cause + records.size(), cause));
+        records.add(withSeq(group.first(), seq, -1));
+        List<Map<String, Object>> results = group.results();
+        if (results != null)
+            for (Map<String, Object> result : results) records.add(withSeq(result, cause + records.size(), cause));
         long size = 0;
         for (Map<String, Object> record : records) {
             byte[] line = encode(record);
             lines.add(line); size += line.length;
         }
         // Gap lines are the record of what was lost, so they are written even past the size limit.
-        if (!"gap".equals(group.first.get("rec")) && (full || writtenBytes + size > limits.maxFileBytes)) {
+        if (!"gap".equals(group.rec) && (full || writtenBytes + size > limits.maxFileBytes)) {
             synchronized (this) {
                 full = true;
-                drop(String.valueOf(group.first.get("path")), number(group.first, "len"), number(group.first, "t"), "SIZE_LIMIT");
+                drop(group.path, group.len, group.t, "SIZE_LIMIT");
             }
             return;
         }
@@ -227,6 +251,9 @@ public final class TraceWriter {
         if (child == null) parent.put(key, child = new LinkedHashMap<String, Object>());
         return child;
     }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) { return (Map<String, Object>) value; }
 
     private static void add(Map<String, Object> map, String key, long amount) {
         map.put(key, Long.valueOf(number(map, key) + amount));

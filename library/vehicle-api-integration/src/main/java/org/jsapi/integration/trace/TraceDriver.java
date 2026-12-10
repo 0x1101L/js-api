@@ -16,45 +16,14 @@ import org.jsapi.plugin.VehicleType;
 public final class TraceDriver {
     private final TelemetryInput decoder;
     private final DctController dct;
-    private List<Map<String, Object>> results;
+    private final TraceCapture capture = new TraceCapture();
     private DctTransport.Listener dctListener;
     private byte[] dctSent;
-    private String pendingReason;
     private long now;
 
     public TraceDriver(VehicleType type) {
-        decoder = new TelemetryInput(type, new TelemetryInput.StateSink() {
-            public void onSignal(String id, Object value, String unit, String source, long at) {
-                Map<String, Object> out = result("signal");
-                out.put("sig", id); out.put("value", value); out.put("unit", unit);
-                out.put("src", source); out.put("at", Long.valueOf(at));
-            }
-            public void onUnavailable(String id, String source, long at) {
-                Map<String, Object> out = result("unavailable");
-                out.put("sig", id); out.put("src", source); out.put("at", Long.valueOf(at));
-                out.put("reason", pendingReason == null ? "UNSPECIFIED" : pendingReason);
-                pendingReason = null;
-            }
-        });
-        decoder.setObserver(new TelemetryInput.Observer() {
-            public void frame(boolean accepted, String reason, int type, int count) {
-                Map<String, Object> out = result("frame");
-                out.put("result", accepted ? "accepted" : "rejected"); out.put("reason", reason);
-                out.put("type", hex(type)); out.put("count", Integer.valueOf(count));
-            }
-            public void discard(int bytes) {
-                Map<String, Object> out = result("discard");
-                out.put("bytes", Integer.valueOf(bytes)); out.put("reason", "NO_HEADER");
-            }
-            public void record(int function, byte[] data, boolean accepted, String reason) {
-                Map<String, Object> out = result("record");
-                out.put("fn", hex(function)); out.put("len", Integer.valueOf(data.length));
-                out.put("hex", TraceHex.encode(data));
-                out.put("result", accepted ? "accepted" : "dropped"); out.put("reason", reason);
-            }
-            public void inputRejected(String reason) { result("input_rejected").put("reason", reason); }
-            public void unavailableReason(String id, String source, String reason) { pendingReason = reason; }
-        });
+        decoder = new TelemetryInput(type, capture);
+        decoder.setObserver(capture);
         dct = type != VehicleType.JS_KR ? null : new DctController(new DctTransport() {
             public void register(Listener listener) { dctListener = listener; }
             public void request(byte[] header, byte[] payload) {
@@ -65,12 +34,7 @@ public final class TraceDriver {
             public void unregister() { dctListener = null; }
         }, new DctController.Clock() {
             public long now() { return now; }
-        }, new DctController.Sink() {
-            public void onTemperature(String id, Float value, long at) {
-                Map<String, Object> out = result("dct");
-                out.put("sig", id); out.put("value", value); out.put("at", Long.valueOf(at));
-            }
-        });
+        }, capture);
     }
 
     /** An input record. {@code reason} is null for an input handed to the decoder. */
@@ -94,11 +58,17 @@ public final class TraceDriver {
 
     /** Runs one input record and returns its result records. Gated and unknown-to-decoder inputs yield none. */
     public synchronized List<Map<String, Object>> apply(Map<String, Object> record) {
-        results = new ArrayList<Map<String, Object>>();
         dctSent = null;
-        pendingReason = null;
-        if (!"delivered".equals(record.get("delivery"))) return results;
+        if (!"delivered".equals(record.get("delivery"))) return new ArrayList<Map<String, Object>>();
         now = ((Number) record.get("t")).longValue();
+        List<TraceCapture.Event> previous = capture.begin();
+        List<TraceCapture.Event> events;
+        try { run(record); }
+        finally { events = capture.end(previous); }
+        return TraceCapture.records(events, now);
+    }
+
+    private void run(Map<String, Object> record) {
         String path = (String) record.get("path"), id = (String) record.get("id");
         Object hex = record.get("hex"), value = record.get("value");
         byte[] bytes = TraceHex.decode(hex == null ? "" : (String) hex);
@@ -116,13 +86,11 @@ public final class TraceDriver {
             else if ("disconnect_hscan".equals(id)) decoder.disconnectHscan();
             else if ("transmission_query".equals(id)) {
                 String type = decoder.transmissionType(number(value), now);
-                Map<String, Object> out = result("value");
-                out.put("name", "transmission.type"); out.put("value", type);
+                capture.value("transmission.type", type);
             } else if ("dct_enabled".equals(id)) { if (dct != null) dct.setEnabled(Boolean.TRUE.equals(value)); }
             else if ("tick".equals(id)) { if (dct != null) dct.tick(); }
             else throw unknown(path, id);
         } else throw unknown(path, id);
-        return results;
     }
 
     private void nmode(String id, byte[] bytes) {
@@ -135,19 +103,10 @@ public final class TraceDriver {
         else throw unknown("nmode", id);
     }
 
-    private Map<String, Object> result(String kind) {
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("rec", "out"); out.put("t", Long.valueOf(now)); out.put("kind", kind);
-        results.add(out);
-        return out;
-    }
-
     private static int number(Object value) {
         if (!(value instanceof Number)) throw new IllegalArgumentException("input value required");
         return ((Number) value).intValue();
     }
-
-    private static String hex(int value) { return String.format(java.util.Locale.ROOT, "0x%02x", value); }
 
     private static IllegalArgumentException unknown(String path, String id) {
         return new IllegalArgumentException("unknown input " + path + "/" + id);

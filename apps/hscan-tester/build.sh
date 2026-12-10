@@ -18,6 +18,12 @@ WORK=$(mktemp -d "$ROOT/build/tmp/js-api-apk.XXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 mkdir -p "$WORK/classes" "$WORK/stubs" "$WORK/dex" "$WORK/consumer-classes" \
   "$WORK/consumer-dex" "$WORK/consumer-compile" "$WORK/testclasses"
+mkdir -p "$WORK/assets"
+TRACE_COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
+if [ -n "$TRACE_COMMIT" ] && [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
+  TRACE_COMMIT="${TRACE_COMMIT}-dirty"
+fi
+printf '%s\n' "$TRACE_COMMIT" > "$WORK/assets/trace-commit.txt"
 
 find "$ROOT/probes/hscan-read/src/compileOnly/java" -name '*.java' -print > "$WORK/stubs.list"
 find "$ROOT/probes/micom-read/src/compileOnly/java" -name '*.java' -print >> "$WORK/stubs.list"
@@ -61,6 +67,8 @@ for test in HscanFrameDecoderTest HscanTelemetryTest PdJsTelemetryTest JsRetaine
 done
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
   org.jsapi.integration.trace.TraceReplayTest
+"$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
+  org.jsapi.integration.plugin.JsApiLifecycleTest "$WORK/trace-test"
 FAKES="$ROOT/probes/hscan-diagnostic-broadcast/src/test/fakes"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -classpath "$WORK/classes" -d "$WORK/testclasses" \
@@ -68,10 +76,13 @@ FAKES="$ROOT/probes/hscan-diagnostic-broadcast/src/test/fakes"
   "$HERE/src/test/java/org/jsapi/tester/FirstTestEvidenceHostTest.java"
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" \
   org.jsapi.tester.FirstTestEvidenceHostTest
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -classpath "$WORK/classes" -d "$WORK/testclasses" \
+  "$HERE/src/test/java/org/jsapi/tester/TraceHeaderHostTest.java"
+"$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" org.jsapi.tester.TraceHeaderHostTest
 "$JDK/bin/jar" cf "$WORK/classes.jar" -C "$WORK/classes" .
 JAVA_HOME="$JDK" "$TOOLS/d8" --min-api 17 --lib "$SDK_JAR" --lib "$WORK/compile-only-stubs.jar" \
   --output "$WORK/dex" "$WORK/classes.jar"
-"$TOOLS/aapt" package -f -M "$HERE/src/main/AndroidManifest.xml" -I "$SDK_JAR" -F "$WORK/unsigned.apk"
+"$TOOLS/aapt" package -f -M "$HERE/src/main/AndroidManifest.xml" -A "$WORK/assets" -I "$SDK_JAR" -F "$WORK/unsigned.apk"
 (cd "$WORK/dex" && "$TOOLS/aapt" add "$WORK/unsigned.apk" classes.dex)
 "$TOOLS/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 "$JDK/bin/jar" cf "$WORK/consumer-classes.jar" -C "$WORK/consumer-classes" .

@@ -33,6 +33,7 @@ if [ "$FLAVOR" = --plugin-only ]; then
   find "$CORE/plugin" "$HERE/src/main/java/org/jsapi/integration/plugin" \
     "$HERE/src/main/java/org/jsapi/integration/telemetry" \
     "$HERE/src/main/java/org/jsapi/integration/oem" \
+    "$HERE/src/main/java/org/jsapi/integration/trace" \
     "$ROOT/probes/hscan-mux-read/src/main/java" -name '*.java' -print > "$WORK/sources.list"
   printf '%s\n' "$CORE/core/SignalReading.java" "$CORE/core/SignalState.java" \
     "$CORE/core/Subscription.java" "$MICOM/IgnitionObserver.java" "$MICOM/MicomReadClient.java" \
