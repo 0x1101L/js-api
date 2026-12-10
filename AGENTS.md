@@ -39,5 +39,5 @@
 ## 7. 저장소 구조와 `@memory`
 
 - **소스는 표준 Android 모듈 레이아웃**을 따른다. `library/`(`vehicle-api-core`, `vehicle-api-integration`), `apps/`(`hscan-tester`, `hscan-tester-consumer`), `probes/`(HSCAN·MICOM·Provider 등 조사용 모듈)로 나누고, 각 모듈은 `src/main/{java,AndroidManifest.xml}`, `src/test`, 필요하면 `src/compileOnly`를 쓴다. `settings.gradle`이 모듈 목록을 선언한다. 실제 API 17·Java 7 빌드와 호스트 검사는 `scripts/checks.py`와 모듈별 `check.sh`/`build.sh`가 수행한다.
-- **저장소에는 코드, `docs/`의 앱 개발자 문서 3종, README, 이 규칙만 둔다.** 목표·명세(`10_specification`)·계획(`11_plan`)·근거(`12_logic`)·조사 보고서와 로그(`20_documents`)·초안(`01_inbox`)·`todo.md`는 `@memory/`에 둔다. `@memory`는 Google Drive `veloster/veloster-js-api`로 연결한 심볼릭 링크이며 Git에서 제외한다. 새 조사·계획·할 일 기록은 `@memory/`에 쓴다.
+- **저장소에는 코드, `docs/`의 앱 개발자 문서 3종, README, 이 규칙만 둔다.** 목표·명세(`10_specification`)·계획(`11_plan`)·근거(`12_logic`)·차량 연구와 원시 실측 자료(`13_research`)·조사 보고서와 로그(`20_documents`)·초안(`01_inbox`)·`todo.md`는 `@memory/`에 둔다. `@memory`는 Google Drive `veloster/veloster-js-api`로 연결한 심볼릭 링크이며 Git에서 제외한다. 새 조사·계획·할 일 기록은 `@memory/`에 쓴다.
 - 앱 개발자 문서의 위치는 `docs/`이다. 위 §6의 문서 갱신 규칙은 그대로 적용한다.
