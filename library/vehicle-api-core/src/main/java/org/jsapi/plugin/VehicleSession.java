@@ -22,6 +22,8 @@ public final class VehicleSession implements java.io.Closeable {
     public interface Clock { long nowMillis(); }
     public interface Lifecycle { void start(); void close(); }
     public interface SettingsLifecycle extends Lifecycle { void onSettingsChanged(); }
+    /** A lifecycle whose vehicle calls may still be running when close() returns. */
+    public interface TerminableLifecycle extends Lifecycle { boolean isTerminated(); }
     public interface StatusListener { void onStatus(Status status); }
     public interface SignalListener { void onSignal(SignalReading<?> reading); }
     public interface RawListener { void onRaw(RawSnapshot snapshot); }
@@ -104,6 +106,7 @@ public final class VehicleSession implements java.io.Closeable {
     private final ThreadPoolExecutor delivery;
     private Status status = new Status(Mode.LIMITED, "profile not verified");
     private boolean closed;
+    private boolean closeFinished;
     private Lifecycle lifecycle;
     private final Map<String, Map<String, SignalReading<?>>> readings = new HashMap<String, Map<String, SignalReading<?>>>();
     private final Map<String, SignalReading<?>> lastValid = new HashMap<String, SignalReading<?>>();
@@ -143,7 +146,7 @@ public final class VehicleSession implements java.io.Closeable {
     public void attachLifecycle(Lifecycle value) {
         if (value == null) throw new IllegalArgumentException("lifecycle required");
         synchronized (this) { requireOpen(); if (lifecycle != null) throw new IllegalStateException("lifecycle already attached"); lifecycle = value; }
-        try { value.start(); } catch (RuntimeException e) { close(); throw e; }
+        try { value.start(); } catch (RuntimeException e) { close(); throw e; } catch (Error e) { close(); throw e; }
     }
     public boolean isRawEnabled() { return settings.isRawEnabled(); }
     /** Replaces immutable settings; owners must reconcile their transport after this call. */
@@ -244,7 +247,14 @@ public final class VehicleSession implements java.io.Closeable {
                 readings.put(id, sources);
             }
             SignalReading<?> prior = sources.get(clean.getSourceId());
-            if (prior != null && prior.getReceivedAtMillis() > clean.getReceivedAtMillis()) return false;
+            if (prior != null && prior.getReceivedAtMillis() > clean.getReceivedAtMillis()) {
+                // A combined value carries the time of its oldest input, which can be before the invalid sample it
+                // follows. It is newer information, so only an earlier valid reading may refuse it.
+                if (prior.isAvailable() || !clean.isAvailable()) return false;
+                SignalReading<?> valid = lastValid.get(id);
+                if (valid != null && valid.getSourceId().equals(clean.getSourceId())
+                        && valid.getReceivedAtMillis() > clean.getReceivedAtMillis()) return false;
+            }
             sources.remove(clean.getSourceId());
             sources.put(clean.getSourceId(), clean);
         }
@@ -270,6 +280,17 @@ public final class VehicleSession implements java.io.Closeable {
         return SignalReading.state(id, null, latest.getRawValue(), latest.getUnit(), latest.getSourceId(), latest.getReceivedAtMillis(), state, latest.getErrorCode(), latest.getDetail());
     }
     public synchronized SignalReading<?> getSignal(String id) { return project(getBaseSignal(id)); }
+    /**
+     * Reads several signals at one instant, in the given order, as {@link #getSignal} would. No input is
+     * applied in between, so related signals such as selector and gear belong together.
+     */
+    public synchronized Map<String, SignalReading<?>> getSignals(java.util.Collection<String> ids) {
+        requireOpen();
+        if (ids == null) throw new IllegalArgumentException("ids required");
+        Map<String, SignalReading<?>> result = new LinkedHashMap<String, SignalReading<?>>();
+        for (String id : ids) result.put(id, getSignal(id));
+        return Collections.unmodifiableMap(result);
+    }
     private SignalReading<?> project(SignalReading<?> base) {
         String unit = base.getUnit(); String target = unit == null ? null : settings.getDisplayUnit(unit);
         if (target == null || target.equals(unit)) return base;
@@ -347,7 +368,17 @@ public final class VehicleSession implements java.io.Closeable {
         Lifecycle toClose;
         synchronized (this) { if (closed) return; closed = true; toClose = lifecycle; readings.clear(); lastValid.clear(); raw.clear(); delivered.clear(); statusListeners.clear(); signalListeners.clear(); rawListeners.clear(); }
         if (delivery != null) delivery.shutdownNow();
-        if (toClose != null) toClose.close();
+        try { if (toClose != null) toClose.close(); }
+        finally { synchronized (this) { closeFinished = true; } }
+    }
+    /**
+     * True once {@link #close()} has finished and no vehicle or system service call started by this session is
+     * still running. Never blocks; allowed after close. A call the OEM service never answers keeps this false.
+     */
+    public boolean isTerminated() {
+        Lifecycle owner;
+        synchronized (this) { if (!closeFinished) return false; owner = lifecycle; }
+        return !(owner instanceof TerminableLifecycle) || ((TerminableLifecycle) owner).isTerminated();
     }
     public void invalidateSignals() {
         List<String> ids;
@@ -382,7 +413,8 @@ public final class VehicleSession implements java.io.Closeable {
     private boolean fresh(SignalReading<?> item) {
         long age = clock.nowMillis() - item.getReceivedAtMillis(); long timeout = settings.getTimeoutMillis();
         String id = item.getSignalId();
-        if (id.endsWith(".connection") || id.equals("vehicle.ignition") || id.equals("transmission.type")) {
+        if (id.endsWith(".connection") || id.equals("vehicle.ignition") || id.equals("vehicle.rear_view")
+                || id.equals("transmission.type")) {
             return age >= 0;
         }
         if (vehicleType == VehicleType.JS_KR && id.equals("experimental.fuel_economy")) {

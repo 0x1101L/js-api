@@ -21,7 +21,7 @@ A library and test tooling that lets Android apps read vehicle data from Hyundai
 
 The plugin exposes a profile-specific candidate signal list. It includes additional environment, electrical, driver and chassis signals such as ambient temperature, battery state, accelerator pedal, steering and stability-system state, plus `drive.mode` on JS. The [API reference](docs/vehicle_plugin_reference.md#프로필별-신호-목록) lists each session capability by vehicle and separates it from the HSCAN decoder paths. These are library support declarations, not proof of current HMD5 permissions or live delivery; host replay checks do not establish Android runtime or vehicle behavior.
 
-**Not in scope yet:** vehicle control commands, media (Bluetooth/AVRCP) in the plugin API, and the Dashboard adapter. JS DCT temperature requests (off by default), the transmission type and the trial fuel economy signal are implemented and checked on a host only; they are not verified on the vehicle.
+**Not in scope yet:** vehicle control commands, media (Bluetooth/AVRCP) in the plugin API, and shared use of one session by several apps. The Dashboard connects through its own adapter with this JAR inside the app; that adapter lives in the Dashboard project. JS DCT temperature requests (off by default), the transmission type, the trial fuel economy signal and the rear-camera screen signal (`vehicle.rear_view`) are implemented and checked on a host only; they are not verified on the vehicle.
 
 ## Quick look
 
@@ -55,7 +55,8 @@ js-api/
 ├── probes/      Research modules for individual data paths
 │                (hscan-read, hscan-mux-read, micom-read, provider-read, provider-observe,
 │                 hscan-diagnostic-broadcast, nmode-performance, tappservice-read)
-├── scripts/     Host checks (checks.py) and firmware analysis helpers
+├── scripts/     Host checks (checks.py), guided on-vehicle session (field_session.py),
+│                and firmware analysis helpers
 ├── handoff/     Signed test APKs published for on-vehicle testing
 └── settings.gradle   Module list (builds currently run through the shell scripts)
 ```

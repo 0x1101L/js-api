@@ -2,6 +2,7 @@ package org.jsapi.integration.plugin;
 
 import android.content.Context;
 import android.os.Build;
+import android.os.Looper;
 import android.os.SystemClock;
 import com.hkmc.VehicleInfoManager;
 import java.io.File;
@@ -13,6 +14,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jsapi.core.SignalReading;
 import org.jsapi.core.SignalState;
 import org.jsapi.micom.MicomReadClient;
@@ -74,27 +76,38 @@ public final class JsApi {
             public long nowMillis() { return SystemClock.elapsedRealtime(); }
         }, true);
         String reason = eligibilityReason(Build.VERSION.SDK_INT, Build.PRODUCT, type);
-        java.util.Set<String> capabilities = new java.util.HashSet<String>();
-        capabilities.add("vehicle.display_restriction");
-        capabilities.add("hscan.connection");
-        if (reason == null) {
-            capabilities.addAll(TelemetryInput.hscanSignalIds(type));
-            capabilities.addAll(java.util.Arrays.asList("ignition.connection", "nmode.connection",
-                    "vehicle.ignition", "transmission.gear", "engine.rpm", "engine.oil_temperature", "engine.coolant_temperature",
-                    "vehicle.acceleration.lateral", "vehicle.acceleration.longitudinal", "engine.power",
-                    "engine.torque", "engine.boost", "vehicle.speed", "vehicle.wheel_speed.fl",
-                    "vehicle.wheel_speed.fr", "vehicle.wheel_speed.rl", "vehicle.wheel_speed.rr"));
-            if (type == VehicleType.JS_KR || type == VehicleType.JSN_KR) capabilities.add("micom.connection");
-            if (type == VehicleType.JS_KR) capabilities.addAll(java.util.Arrays.asList("transmission.type", "transmission.dct_temperature.odd", "transmission.dct_temperature.even"));
-        }
-        session.setSupportedSignals(capabilities);
+        session.setSupportedSignals(supportedSignals(type, reason == null));
         session.setStatus(reason == null ? VehicleSession.Mode.NORMAL : VehicleSession.Mode.LIMITED,
                 reason == null ? "Basic identity checks passed; transport and firmware ABI are unverified" : reason);
         session.attachLifecycle(new ReaderLifecycle(context, session, type, reason == null));
         return session;
     }
 
-    static final class ReaderLifecycle implements VehicleSession.SettingsLifecycle, Runnable {
+    /** Candidate signals of a session. Listing one does not establish that the vehicle delivers it. */
+    static java.util.Set<String> supportedSignals(VehicleType type, boolean eligible) {
+        java.util.Set<String> capabilities = new java.util.HashSet<String>();
+        capabilities.add("vehicle.display_restriction");
+        capabilities.add("hscan.connection");
+        if (eligible) {
+            capabilities.addAll(TelemetryInput.hscanSignalIds(type));
+            capabilities.addAll(TelemetryInput.nmodeSignalIds(type));
+            capabilities.addAll(java.util.Arrays.asList("ignition.connection", "nmode.connection", "pgs.connection",
+                    "vehicle.ignition", "vehicle.rear_view", "vehicle.speed"));
+            if (type == VehicleType.JS_KR || type == VehicleType.JSN_KR) capabilities.add("micom.connection");
+            if (type == VehicleType.JS_KR) capabilities.addAll(java.util.Arrays.asList("dct.connection", "transmission.type", "transmission.dct_temperature.odd", "transmission.dct_temperature.even"));
+        }
+        return capabilities;
+    }
+
+    /** Constructing and registering one OEM listener. */
+    private abstract static class Registration {
+        abstract void attempt() throws MicomReadException;
+        /** Runs on the registering thread after success and may keep it busy until the session closes. */
+        void connected() { }
+    }
+
+    static final class ReaderLifecycle implements VehicleSession.SettingsLifecycle,
+            VehicleSession.TerminableLifecycle, Runnable {
         private final VehicleSession session;
         private final Context context;
         private final VehicleType type;
@@ -102,12 +115,19 @@ public final class JsApi {
         private volatile IgnitionObserver ignition;
         private volatile NModeInput nmode;
         private volatile PgsInput pgs;
+        private Looper pgsLooper;
+        /** First wait before a failed OEM registration is tried again; doubles up to {@link #RETRY_MAX_MILLIS}. */
+        long retryMillis = 2000L;
+        private static final long RETRY_MAX_MILLIS = 30000L;
         private final boolean eligible;
         private final TelemetryInput decoder;
         private final DctController dct;
         private final DctController.Clock clock;
         private final boolean startWorkers;
         private volatile boolean closed;
+        private volatile boolean closeFinished;
+        /** Threads of this session that may still call a vehicle or system service. */
+        private final AtomicInteger running = new AtomicInteger();
         private final Object inputLock = new Object();
         private volatile Boolean ignitionOn;
         private String lastTransmissionType;
@@ -243,7 +263,12 @@ public final class JsApi {
 
         /** Call under inputLock; refreshDct() unregisters the transport after releasing it. */
         private void setDct(boolean enabled) {
+            boolean before = dctEnabled;
             dctEnabled = enabled && !closed;
+            if (before && !dctEnabled && !closed && !session.isClosed()) try {
+                session.acceptSignal(SignalReading.unavailable("dct.connection", "transport", clock.now(),
+                        SignalState.NOT_RECEIVED, null, null), false);
+            } catch (IllegalStateException ignored) { }
             TraceRecorder live = tracing();
             if (live == null) { dct.setEnabledDeferred(enabled); return; }
             List<TraceCapture.Event> previous = capture.begin();
@@ -287,14 +312,8 @@ public final class JsApi {
             };
         }
 
-        /** Records a DCT register/request outcome as a {@code conn} line; the controller still handles the failure. */
-        private void dctConnection(boolean connected, String code) {
-            if (!traceRunning()) return;
-            synchronized (inputLock) {
-                TraceRecorder live = tracing();
-                if (live != null) live.connection(clock.now(), "dct", connected, code);
-            }
-        }
+        /** Publishes a DCT register/request outcome; the controller still handles the failure. */
+        private void dctConnection(boolean connected, String code) { report("dct.connection", connected, code); }
 
         private static String dctCode(Exception e) {
             if (e instanceof SecurityException) return "PERMISSION_DENIED";
@@ -319,7 +338,7 @@ public final class JsApi {
 
         public void start() {
             if (!startWorkers) return;
-            worker = new Thread(this, "jsapi-hscan-reader"); worker.setDaemon(true); worker.start();
+            worker = spawn(this, "jsapi-hscan-reader");
             if (eligible) {
                 if (type == VehicleType.JS_KR || type == VehicleType.JSN_KR) startMicom();
                 startIgnition();
@@ -327,7 +346,7 @@ public final class JsApi {
                 startPgs();
             }
             startRestriction();
-            ticker = new Thread(new Runnable() { public void run() {
+            ticker = spawn(new Runnable() { public void run() {
                 while (!closed) {
                     try { Thread.sleep(100L); }
                     catch (InterruptedException ignored) { }
@@ -337,7 +356,21 @@ public final class JsApi {
                     }
                     if (!closed && !session.isClosed()) try { refreshTransmissionType(); tickDct(); session.refresh(); } catch (IllegalStateException ignored) { }
                 }
-            } }, "jsapi-freshness"); ticker.setDaemon(true); ticker.start();
+            } }, "jsapi-freshness");
+        }
+        private Thread spawn(final Runnable body, String name) {
+            Thread thread = new Thread(new Runnable() { public void run() {
+                try { body.run(); } finally { running.decrementAndGet(); }
+            } }, name);
+            thread.setDaemon(true);
+            running.incrementAndGet();
+            boolean started = false;
+            try { thread.start(); started = true; }
+            finally { if (!started) running.decrementAndGet(); }
+            return thread;
+        }
+        public boolean isTerminated() {
+            return closeFinished && running.get() == 0 && (dct == null || dct.isIdle());
         }
         public void run() {
             while (!closed) {
@@ -447,22 +480,63 @@ public final class JsApi {
                         "Candidate read-only source is unavailable"), false);
             } catch (IllegalStateException ignored) { }
         }
-        private void startPgs() {
-            Thread setup = new Thread(new Runnable() { public void run() {
-                try {
-                    PgsInput input = new PgsInput(context, new PgsInput.Callback() {
-                        public void onView(int view) {
-                            acceptRearView(view);
-                        }
-                    });
-                    synchronized (ReaderLifecycle.this) {
-                        if (closed) { input.close(); return; }
-                        pgs = input;
-                    }
-                    input.start();
-                } catch (LinkageError ignored) { /* HMD5 PGS ABI is unverified. */ }
-                catch (RuntimeException ignored) { /* PGS permission and availability are unverified. */ }
-            } }, "jsapi-pgs-setup"); setup.setDaemon(true); setup.start();
+        /**
+         * Registers one OEM listener on its own thread. The service may start after the app, so a failure is
+         * reported and tried again until it works or the session closes. A missing class or method is final.
+         */
+        private void register(String name, final String connectionId, final Registration registration) {
+            spawn(new Runnable() { public void run() {
+                long delay = retryMillis;
+                while (!closed && !session.isClosed()) {
+                    String code;
+                    boolean retry = true;
+                    try {
+                        registration.attempt();
+                        if (closed) return;
+                        report(connectionId, true, null);
+                        registration.connected();
+                        return;
+                    } catch (MicomReadException e) {
+                        code = e.getCause() instanceof SecurityException ? "PERMISSION_DENIED" : e.getReason().name();
+                        if (e.getCause() instanceof LinkageError) { code = "ABI_UNAVAILABLE"; retry = false; }
+                    } catch (LinkageError e) { code = "ABI_UNAVAILABLE"; retry = false; }
+                    catch (SecurityException e) { code = "PERMISSION_DENIED"; }
+                    catch (RuntimeException e) { code = "CALL_FAILED"; }
+                    report(connectionId, false, code);
+                    if (!retry || !pause(delay)) return;
+                    delay = Math.min(RETRY_MAX_MILLIS, delay * 2);
+                }
+            } }, name);
+        }
+        /** Waits, or returns false as soon as the session closes. */
+        private synchronized boolean pause(long millis) {
+            long left = millis, until = System.nanoTime() / 1000000L + millis;
+            while (!closed && left > 0) {
+                try { wait(left); } catch (InterruptedException ignored) { }
+                left = until - System.nanoTime() / 1000000L;
+            }
+            return !closed;
+        }
+        void startPgs() {
+            // PgsManager creates a no-argument Handler while registering, so this thread needs a Looper.
+            register("jsapi-pgs", "pgs.connection", new Registration() { void attempt() {
+                if (Looper.myLooper() == null) Looper.prepare();
+                PgsInput input = new PgsInput(context, new PgsInput.Callback() {
+                    public void onView(int view) { acceptRearView(view); }
+                });
+                synchronized (ReaderLifecycle.this) {
+                    if (closed) { input.close(); return; }
+                    pgs = input;
+                }
+                input.start();
+            }
+            void connected() {
+                synchronized (ReaderLifecycle.this) {
+                    if (closed) return;
+                    pgsLooper = Looper.myLooper();
+                }
+                Looper.loop();
+            } });
         }
         /** Why the decoder is not given an input, or null. */
         private String gate() {
@@ -478,7 +552,15 @@ public final class JsApi {
                 List<TraceCapture.Event> previous = live == null ? null : capture.begin();
                 List<TraceCapture.Event> events = null;
                 try {
-                    if (reason == null) { lastRearView = Integer.valueOf(view); decoder.onRearView(view, at); }
+                    if (reason == null) {
+                        lastRearView = Integer.valueOf(view);
+                        decoder.onRearView(view, at);
+                        // Kept across ignition changes, like the decoder's own copy: the OEM only reports changes.
+                        try {
+                            session.acceptSignal(SignalReading.available("vehicle.rear_view",
+                                    Boolean.valueOf(TelemetryInput.isRearView(view)), lastRearView, null, "pgs", at), false);
+                        } catch (IllegalStateException ignored) { }
+                    }
                 } finally { if (live != null) events = capture.end(previous); }
                 if (live != null) live.input(at, "oem", "rear_view", int32(view), Integer.valueOf(view), reason, events);
             }
@@ -546,31 +628,27 @@ public final class JsApi {
                 if (live != null) live.dctTick(dctTickAt, null, Collections.<TraceCapture.Event>emptyList());
             }
         }
-        private void startNMode() {
-            Thread setup = new Thread(new Runnable() { public void run() {
-                try {
-                    NModeInput input = new NModeInput(context, new NModeInput.Callback() {
-                        public void onPacket(String kind, byte[] payload) {
-                            if (closed || session.isClosed() || payload == null) return;
-                            long at = SystemClock.elapsedRealtime();
-                            try {
-                                session.acceptRaw("nmode", kind, payload, at);
-                                acceptNMode(kind, payload, at);
-                            } catch (IllegalStateException ignored) { }
-                        }
-                    });
-                    synchronized (ReaderLifecycle.this) {
-                        if (closed) { input.close(); return; }
-                        nmode = input;
+        void startNMode() {
+            register("jsapi-nmode-setup", "nmode.connection", new Registration() { void attempt() {
+                NModeInput input = new NModeInput(context, new NModeInput.Callback() {
+                    public void onPacket(String kind, byte[] payload) {
+                        if (closed || session.isClosed() || payload == null) return;
+                        long at = SystemClock.elapsedRealtime();
+                        try {
+                            session.acceptRaw("nmode", kind, payload, at);
+                            acceptNMode(kind, payload, at);
+                        } catch (IllegalStateException ignored) { }
                     }
-                    input.start();
-                    report("nmode.connection", true, null);
-                } catch (LinkageError e) { report("nmode.connection", false, "ABI_UNAVAILABLE"); }
-                catch (RuntimeException e) { report("nmode.connection", false, "CALL_FAILED"); }
-            } }, "jsapi-nmode-setup"); setup.setDaemon(true); setup.start();
+                });
+                synchronized (ReaderLifecycle.this) {
+                    if (closed) { input.close(); return; }
+                    nmode = input;
+                }
+                input.start();
+            } });
         }
         private void startRestriction() {
-            Thread observer = new Thread(new Runnable() { public void run() {
+            spawn(new Runnable() { public void run() {
                 while (!closed) {
                     try {
                         Class<?> type = Class.forName("com.hkmc.regulation.RegulationActivityManager");
@@ -589,30 +667,29 @@ public final class JsApi {
                         }
                         if (!session.isClosed()) session.acceptSignal(SignalReading.available("vehicle.display_restriction",
                                 Boolean.valueOf(((Integer) result).intValue() == 1), result, null,
-                                "regulation", SystemClock.elapsedRealtime()), false);
+                                "regulation", clock.now()), false);
                     } catch (Exception e) { restrictionUnavailable(); }
                     catch (LinkageError e) { restrictionUnavailable(); }
-                    try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
+                    pause(1000);
                 }
-            } }, "jsapi-restriction-observer"); observer.setDaemon(true); observer.start();
+            } }, "jsapi-restriction-observer");
         }
         private void restrictionUnavailable() {
             if (closed || session.isClosed()) return;
             try { session.acceptSignal(SignalReading.unavailable("vehicle.display_restriction", "regulation",
-                    SystemClock.elapsedRealtime(), SignalState.ERROR, "SERVICE_UNAVAILABLE",
+                    clock.now(), SignalState.ERROR, "SERVICE_UNAVAILABLE",
                     "Restriction service or state is unverified"), false); }
             catch (IllegalStateException ignored) { }
         }
         private void startMicom() {
-            Thread setup = new Thread(new Runnable() { public void run() {
-                try {
+            register("jsapi-micom-setup", "micom.connection", new Registration() {
+                void attempt() throws MicomReadException {
                     MicomReadClient client = new MicomReadClient(context, new MicomReadClient.Callback() {
                         public void onSpeedChanged(int speed) {
                             if (closed || session.isClosed()) return;
                             long at = SystemClock.elapsedRealtime();
                             try {
-                                byte[] raw = new byte[] { (byte)(speed >>> 24), (byte)(speed >>> 16), (byte)(speed >>> 8), (byte)speed };
-                                session.acceptRaw("micom", "speed_int32_be", raw, at);
+                                session.acceptRaw("micom", "speed_int32_be", int32(speed), at);
                                 acceptMicom(speed, at);
                             } catch (IllegalStateException ignored) { }
                         }
@@ -624,15 +701,12 @@ public final class JsApi {
                         micom = client;
                     }
                     client.start();
-                    report("micom.connection", true, null);
-                } catch (MicomReadException e) { report("micom.connection", false, e.getReason().name()); }
-                catch (LinkageError e) { report("micom.connection", false, "ABI_UNAVAILABLE"); }
-                catch (RuntimeException e) { report("micom.connection", false, "CALL_FAILED"); }
-            } }, "jsapi-micom-setup"); setup.setDaemon(true); setup.start();
+                }
+            });
         }
         private void startIgnition() {
-            Thread setup = new Thread(new Runnable() { public void run() {
-                try {
+            register("jsapi-ignition-setup", "ignition.connection", new Registration() {
+                void attempt() throws MicomReadException {
                     IgnitionObserver observer = new IgnitionObserver(context, new IgnitionObserver.Callback() {
                         public void onIgnitionChanged(boolean value) {
                             if (closed || session.isClosed()) return;
@@ -644,13 +718,16 @@ public final class JsApi {
                         ignition = observer;
                     }
                     observer.start();
-                    report("ignition.connection", true, null);
-                    Boolean initial = readInitialIgnition();
-                    if (initial != null) acceptIgnition(initial.booleanValue(), true);
-                } catch (MicomReadException e) { report("ignition.connection", false, e.getReason().name()); }
-                catch (LinkageError e) { report("ignition.connection", false, "ABI_UNAVAILABLE"); }
-                catch (RuntimeException e) { report("ignition.connection", false, "CALL_FAILED"); }
-            } }, "jsapi-ignition-setup"); setup.setDaemon(true); setup.start();
+                }
+                void connected() {
+                    // Without a first value every vehicle input stays gated until the ignition changes.
+                    for (long delay = retryMillis; ignitionOn == null && !closed; delay = Math.min(RETRY_MAX_MILLIS, delay * 2)) {
+                        Boolean initial = readInitialIgnition();
+                        if (initial != null) { acceptIgnition(initial.booleanValue(), true); return; }
+                        if (!pause(delay)) return;
+                    }
+                }
+            });
         }
         private Boolean readInitialIgnition() {
             try {
@@ -691,7 +768,10 @@ public final class JsApi {
             refreshDct();
         }
 
-        public synchronized void close() {
+        public void close() {
+            try { release(); } finally { closeFinished = true; }
+        }
+        private synchronized void release() {
             closed = true;
             TraceRecorder current = trace;
             if (current != null) current.end("SESSION_CLOSED");
@@ -701,6 +781,8 @@ public final class JsApi {
             if (nmode != null) try { nmode.close(); } catch (RuntimeException ignored) { } catch (LinkageError ignored) { }
             if (micom != null) try { micom.close(); } catch (MicomReadException ignored) { }
             if (ignition != null) try { ignition.close(); } catch (MicomReadException ignored) { }
+            if (pgsLooper != null) pgsLooper.quit();
+            notifyAll();
             if (worker != null) worker.interrupt();
             if (ticker != null) ticker.interrupt();
         }

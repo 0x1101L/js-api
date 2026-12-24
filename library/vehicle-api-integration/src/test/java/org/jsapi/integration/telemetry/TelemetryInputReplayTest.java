@@ -16,6 +16,157 @@ public final class TelemetryInputReplayTest {
         for (int i = 0; i < 263; i++) result[263] ^= result[i];
         return result;
     }
+    private static byte[] frame(int function, byte[] data) {
+        byte[] result = new byte[264];
+        int[] prefix = {255,11,142,1,139,199,1,0,199,1,0,function,data.length};
+        for (int i = 0; i < prefix.length; i++) result[i] = (byte) prefix[i];
+        System.arraycopy(data, 0, result, prefix.length, data.length);
+        for (int i = 0; i < 263; i++) result[263] ^= result[i];
+        return result;
+    }
+    /** A session fed the way JsApi feeds it, with the signal IDs that got a value or were declared unavailable. */
+    private static final class Feed {
+        final long[] now = {1000};
+        final VehicleSession session;
+        final TelemetryInput input;
+        final java.util.Set<String> ids = new java.util.TreeSet<String>(), touched = new java.util.TreeSet<String>();
+        Feed(VehicleType type) {
+            session = new VehicleSession(type, VehicleSession.Settings.profileDefaults(false),
+                    new VehicleSession.Clock() { public long nowMillis() { return now[0]; } }, false);
+            session.setStatus(VehicleSession.Mode.NORMAL, null);
+            input = new TelemetryInput(type, new TelemetryInput.StateSink() {
+                public void onSignal(String id, Object value, String unit, String source, long at) {
+                    ids.add(id); touched.add(id);
+                    session.acceptSignal(SignalReading.available(id, value, null, unit, source, at), true);
+                }
+                public void onUnavailable(String id, String source, long at) {
+                    touched.add(id);
+                    session.acceptSignal(SignalReading.unavailable(id, source, at, SignalState.NOT_RECEIVED, null, null), true);
+                }
+            });
+        }
+        /** Selector and current gear as Dashboard would show them. */
+        String shown(int function, int value) {
+            now[0] += 10;
+            input.onHscanBytes(gearFrame(function, value), now[0]);
+            return shown();
+        }
+        String shown() {
+            java.util.Map<String, SignalReading<?>> both = session.getSignals(
+                    java.util.Arrays.asList("transmission.selector", "transmission.gear"));
+            return both.get("transmission.selector").getValue() + "/" + both.get("transmission.gear").getValue();
+        }
+    }
+    private static void expect(String wanted, String actual, String step) {
+        if (!wanted.equals(actual)) throw new AssertionError(step + ": expected " + wanted + ", got " + actual);
+    }
+    private static void selectorAndGear() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        final int selector = 0x1d, current = 0x1e;
+        expect("P/null", feed.shown(selector, 0), "park");
+        expect("D/null", feed.shown(selector, 5), "drive before a gear");
+        expect("D/3", feed.shown(current, 3), "drive gear");
+        expect("D/4", feed.shown(current, 4), "gear change");
+        expect("M/null", feed.shown(selector, 8), "manual clears the drive gear");
+        expect("M/4", feed.shown(current, 4), "manual gear");
+        expect("R/null", feed.shown(selector, 7), "reverse");
+        expect("D/null", feed.shown(selector, 5), "drive again");
+        expect("D/1", feed.shown(current, 1), "first gear");
+        long gearAt = feed.now[0];
+        expect("D/1", feed.shown(selector, 5), "repeated selector");
+        expect("D/1", feed.shown(selector, 5), "selector repeated again");
+        if (feed.session.getSignal("transmission.gear").getReceivedAtMillis() != gearAt)
+            throw new AssertionError("a selector receipt refreshed the gear");
+        feed.now[0] += 1500;
+        expect("D/null", feed.shown(selector, 5), "selector without a recent gear");
+        expect("D/2", feed.shown(current, 2), "gear after a gap");
+        expect("null/null", feed.shown(selector, 3), "unknown selector");
+        expect("N/null", feed.shown(selector, 6), "neutral after unknown");
+        // Rear view clears the gear at once; the pair time may be older than that clear.
+        feed.shown(selector, 5); expect("D/2", feed.shown(current, 2), "before rear view");
+        feed.now[0] += 5; feed.input.onRearView(1, feed.now[0]);
+        expect("D/null", feed.shown(), "rear view");
+        feed.input.onRearView(0, feed.now[0]);
+        expect("D/2", feed.shown(selector, 5), "gear after rear view");
+        feed.session.close();
+    }
+    /** A torque built partly from an input older than an invalid sample must not be dropped by the session. */
+    private static void valueAfterInvalidSample() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        byte[] rpm = {(byte)128, 0x3e, (byte)0x80, (byte)128, 83, 89, (byte)204, (byte)128};
+        byte[] later = rpm.clone(); later[4] = 80; // the same reading without the standard torque
+        byte[] force = {(byte)128, 0, 0, 64, (byte)128, 0, 0, 0};
+        feed.input.onNModeRpm(rpm, ++feed.now[0]);
+        long oldest = feed.now[0]; // the standard torque is not sent again
+        feed.input.onNModeGforce(force, ++feed.now[0]);
+        if (!Float.valueOf(125).equals(feed.session.getSignal("engine.torque").getValue())) throw new AssertionError("torque");
+        feed.input.onNModeRpm(new byte[3], ++feed.now[0]);
+        if (feed.session.getSignal("engine.torque").getValue() != null) throw new AssertionError("invalid torque");
+        feed.input.onNModeRpm(later, ++feed.now[0]);
+        SignalReading<?> torque = feed.session.getSignal("engine.torque");
+        if (!Float.valueOf(125).equals(torque.getValue()) || torque.getReceivedAtMillis() != oldest)
+            throw new AssertionError("torque after an invalid sample " + torque.getValue() + " " + torque.getReceivedAtMillis());
+        feed.session.close();
+    }
+    private static void unitChange() {
+        for (VehicleType type : new VehicleType[] {VehicleType.JS_KR, VehicleType.JSN_KR}) {
+            Feed feed = new Feed(type);
+            feed.input.onNModeUnits(new byte[] {0, 0, 0}, ++feed.now[0]);
+            feed.input.onMicomSpeed(100, ++feed.now[0]);
+            long received = feed.now[0];
+            feed.input.onNModeUnits(new byte[] {1, 0, 0}, ++feed.now[0]);
+            SignalReading<?> speed = feed.session.getSignal("vehicle.speed");
+            if (Math.abs(((Float) speed.getValue()).floatValue() - 160.9344f) > 0.001f || speed.getReceivedAtMillis() != received)
+                throw new AssertionError(type + " unit change " + speed.getValue());
+            feed.session.close();
+        }
+    }
+    private static void unknownDriveMode() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        byte[] data = new byte[8]; data[5] = 0x30;
+        feed.input.onHscanBytes(frame(4, data), ++feed.now[0]);
+        if (!"SPORT".equals(feed.session.getSignal("drive.mode").getValue())) throw new AssertionError("sport");
+        data[5] = (byte) 0xf0;
+        feed.input.onHscanBytes(frame(4, data), ++feed.now[0]);
+        if (feed.session.getSignal("drive.mode").getValue() != null) throw new AssertionError("unknown mode kept the old one");
+        if (!"SPORT".equals(feed.session.getLastValid("drive.mode").getValue())) throw new AssertionError("last valid mode");
+        feed.session.close();
+    }
+    /** The API value is what a screen shows; the vehicle's raw sign is opposite. */
+    private static void steeringSign() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        byte[] packet = new byte[40];
+        for (int angle : new int[] {0, 123, -123}) {
+            packet[20] = (byte) (angle >>> 8); packet[21] = (byte) angle;
+            feed.input.onNModeAdditional(packet, ++feed.now[0]);
+            float shown = ((Float) feed.session.getSignal("chassis.steering_angle").getValue()).floatValue();
+            if (Math.abs(shown + angle * 0.1f) > 0.001f || Float.compare(shown, -0f) == 0)
+                throw new AssertionError("steering " + angle + " shown as " + shown);
+        }
+        feed.session.close();
+    }
+    /** Whatever value a source delivers, its signal is in that source's candidate list, and every listed signal has an input. */
+    private static void emittedSignalsAreListed() {
+        for (VehicleType type : VehicleType.values()) {
+            Feed hscan = new Feed(type), nmode = new Feed(type);
+            for (int fill : new int[] {0, 1, 16, 50, 85, 128, 255}) {
+                byte[] data = new byte[8], packet = new byte[40];
+                java.util.Arrays.fill(data, (byte) fill); java.util.Arrays.fill(packet, (byte) fill);
+                for (int function = 0; function < 256; function++) for (int length = 4; length <= 8; length++)
+                    hscan.input.onHscanBytes(frame(function, java.util.Arrays.copyOf(data, length)), ++hscan.now[0]);
+                nmode.input.onNModeRpm(data, ++nmode.now[0]); nmode.input.onNModeGforce(data, nmode.now[0]);
+                nmode.input.onNModeTemperatures(new byte[] {(byte) fill, (byte) fill}, nmode.now[0]);
+                nmode.input.onNModeWheels(data, nmode.now[0]); nmode.input.onNModeAdditional(packet, nmode.now[0]);
+                if (type != VehicleType.PD_KR) nmode.input.onNModeUnits(new byte[] {0, 0, (byte) fill}, nmode.now[0]);
+            }
+            java.util.Set<String> extraH = new java.util.TreeSet<String>(hscan.ids); extraH.removeAll(TelemetryInput.hscanSignalIds(type));
+            java.util.Set<String> extraN = new java.util.TreeSet<String>(nmode.ids); extraN.removeAll(TelemetryInput.nmodeSignalIds(type));
+            if (!extraH.isEmpty() || !extraN.isEmpty()) throw new AssertionError(type + " unlisted: N-mode " + extraN + ", HSCAN " + extraH);
+            java.util.Set<String> unusedN = new java.util.TreeSet<String>(TelemetryInput.nmodeSignalIds(type)); unusedN.removeAll(nmode.touched);
+            java.util.Set<String> unusedH = new java.util.TreeSet<String>(TelemetryInput.hscanSignalIds(type)); unusedH.removeAll(hscan.touched);
+            if (!unusedN.isEmpty() || !unusedH.isEmpty()) throw new AssertionError(type + " never delivered: N-mode " + unusedN + ", HSCAN " + unusedH);
+        }
+    }
     private static byte[] gearFrame(int function, int value) {
         byte[] result = new byte[264];
         int[] prefix = {255,11,142,1,139,199,1,0,199,1,0,function,8,0,value};
@@ -185,6 +336,12 @@ public final class TelemetryInputReplayTest {
         rear.onHscanBytes(gearFrame(0x1d, 8), 25);
         if (!"DCT".equals(rear.transmissionType(0, 25)) || !"MANUAL".equals(rear.transmissionType(2, 25)))
             throw new AssertionError("transmission inference or priority");
+        selectorAndGear();
+        valueAfterInvalidSample();
+        unitChange();
+        unknownDriveMode();
+        steeringSign();
+        emittedSignalsAreListed();
         DctControllerTest.run();
         org.jsapi.integration.plugin.JsApiLifecycleTest.run();
         System.out.println("PASS synthetic telemetry bridge replay");

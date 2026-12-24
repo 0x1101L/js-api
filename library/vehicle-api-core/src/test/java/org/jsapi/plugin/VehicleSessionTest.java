@@ -11,7 +11,72 @@ import org.jsapi.core.SignalState;
 public final class VehicleSessionTest {
     static final class Time implements VehicleSession.Clock { long now; public long nowMillis() { return now; } }
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    private static void snapshots() {
+        Time time = new Time(); time.now = 100;
+        VehicleSession s = new VehicleSession(VehicleType.JS_KR, VehicleSession.Settings.profileDefaults(false).withUnit("km/h", "mph"), time);
+        s.setStatus(VehicleSession.Mode.NORMAL, null);
+        s.setSupportedSignals(new java.util.HashSet<String>(Arrays.asList("vehicle.speed", "engine.rpm", "vehicle.rear_view")));
+        s.acceptSignal(SignalReading.available("vehicle.speed", 100, 100, "km/h", "micom", 100), true);
+        s.acceptSignal(SignalReading.available("vehicle.rear_view", true, 1, null, "pgs", 100), false);
+        java.util.Map<String, SignalReading<?>> read = s.getSignals(Arrays.asList("engine.rpm", "vehicle.speed", "none", "vehicle.rear_view"));
+        check(new ArrayList<String>(read.keySet()).equals(Arrays.asList("engine.rpm", "vehicle.speed", "none", "vehicle.rear_view")));
+        check(read.get("engine.rpm").getState() == SignalState.NOT_RECEIVED && read.get("none").getState() == SignalState.UNSUPPORTED);
+        check(Math.abs(((Number) read.get("vehicle.speed").getValue()).doubleValue() - 62.137119) < 0.001);
+        try { read.clear(); throw new AssertionError(); } catch (UnsupportedOperationException expected) { }
+        // Later input does not change a snapshot that was already read.
+        time.now += 60000;
+        check(read.get("vehicle.speed").getState() == SignalState.AVAILABLE);
+        java.util.Map<String, SignalReading<?>> later = s.getSignals(Arrays.asList("vehicle.speed", "vehicle.rear_view"));
+        check(later.get("vehicle.speed").getState() == SignalState.STALE);
+        check(Boolean.TRUE.equals(later.get("vehicle.rear_view").getValue()));
+        s.invalidateVehicleSignals();
+        check(Boolean.TRUE.equals(s.getSignal("vehicle.rear_view").getValue()));
+        try { s.getSignals(null); throw new AssertionError(); } catch (IllegalArgumentException expected) { }
+        s.close();
+        try { s.getSignals(Arrays.asList("vehicle.speed")); throw new AssertionError(); } catch (IllegalStateException expected) { }
+    }
+    /** Combined values carry the time of their oldest input, possibly before the invalid sample they follow. */
+    private static void combinedAfterInvalid() {
+        Time time = new Time(); time.now = 2000;
+        VehicleSession s = new VehicleSession(VehicleType.JS_KR, VehicleSession.Settings.profileDefaults(false), time);
+        s.setStatus(VehicleSession.Mode.NORMAL, null);
+        String id = "engine.torque";
+        check(s.acceptSignal(SignalReading.available(id, 1, null, "N\u00b7m", "derived", 1000), true));
+        check(s.acceptSignal(SignalReading.unavailable(id, "derived", 1800, SignalState.NOT_RECEIVED, null, null), true));
+        check(!s.acceptSignal(SignalReading.available(id, 2, null, "N\u00b7m", "derived", 999), true));
+        check(s.getSignal(id).getState() == SignalState.NOT_RECEIVED);
+        check(s.acceptSignal(SignalReading.available(id, 3, null, "N\u00b7m", "derived", 1500), true));
+        check(s.getSignal(id).getValue().equals(3) && s.getSignal(id).getReceivedAtMillis() == 1500);
+        time.now = 3499; check(s.getSignal(id).isAvailable());
+        time.now = 3500; check(s.getSignal(id).getState() == SignalState.STALE);
+        check(!s.acceptSignal(SignalReading.unavailable(id, "derived", 1499, SignalState.NOT_RECEIVED, null, null), true));
+        s.close();
+    }
+    private static void termination() {
+        VehicleSession plain = new VehicleSession(VehicleType.JS_KR, false, 20, new Time());
+        check(!plain.isTerminated()); plain.close(); check(plain.isTerminated());
+        final boolean[] state = new boolean[2];
+        VehicleSession s = new VehicleSession(VehicleType.JS_KR, false, 20, new Time());
+        s.attachLifecycle(new VehicleSession.TerminableLifecycle() {
+            public void start() { } public void close() { state[0] = true; } public boolean isTerminated() { return state[1]; }
+        });
+        state[1] = true; check(!s.isTerminated());
+        state[1] = false; s.close(); check(state[0] && !s.isTerminated());
+        state[1] = true; check(s.isTerminated());
+        // A lifecycle that fails half way must be closed, whatever it throws.
+        final int[] closes = {0};
+        VehicleSession broken = new VehicleSession(VehicleType.JS_KR, false, 20, new Time());
+        try {
+            broken.attachLifecycle(new VehicleSession.Lifecycle() {
+                public void start() { throw new NoClassDefFoundError("test"); } public void close() { closes[0]++; }
+            });
+            throw new AssertionError();
+        } catch (NoClassDefFoundError expected) { }
+        check(closes[0] == 1 && broken.isClosed());
+    }
     public static void main(String[] args) throws InterruptedException {
+        combinedAfterInvalid();
+        termination();
         Time time = new Time(); time.now = 100;
         VehicleSession.Settings defaults = VehicleSession.Settings.profileDefaults(true);
         check(!defaults.isDctTemperatureEnabled() && defaults.getTransmissionType() == VehicleSession.Settings.TransmissionType.AUTO);
@@ -43,6 +108,7 @@ public final class VehicleSessionTest {
         check(s.getSignal("speed").getState() == SignalState.NOT_RECEIVED && s.getLastValid("speed") == null);
         check(s.getRawSnapshot("other", "frame") != null);
         s.invalidateSignals(); s.close(); s.close(); check(events[1] == 1 && s.isClosed());
+        snapshots();
         VehicleSession v = new VehicleSession(VehicleType.JS_KR, VehicleSession.Settings.profileDefaults(true), time);
         v.setStatus(VehicleSession.Mode.NORMAL, null);
         java.util.Set<String> ids = new java.util.HashSet<String>(); ids.add("vehicle.speed"); v.setSupportedSignals(ids);

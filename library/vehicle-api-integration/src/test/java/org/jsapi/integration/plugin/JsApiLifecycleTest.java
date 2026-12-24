@@ -1,5 +1,8 @@
 package org.jsapi.integration.plugin;
 
+import android.content.Context;
+import com.hkmc.micom.NModeManager;
+import com.hkmc.pgs.PgsManager;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -9,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.jsapi.core.SignalReading;
+import org.jsapi.core.SignalState;
 import org.jsapi.integration.telemetry.DctController;
 import org.jsapi.integration.telemetry.DctTransport;
 import org.jsapi.integration.trace.TraceReader;
@@ -419,6 +423,9 @@ public final class JsApiLifecycleTest {
         rig.time.now += 4000;
         rig.lifecycle.tickDct();
         check(rig.fake.requests == 1, "request attempted");
+        SignalReading<?> dct = rig.session.getSignal("dct.connection");
+        check(dct.getState() == SignalState.PERMISSION_DENIED && "PERMISSION_DENIED".equals(dct.getErrorCode()),
+                "DCT refusal is readable outside a trace");
         recorder.stop();
         TraceReader.Trace trace = read(recorder.status().getFile());
         List<String> conn = new ArrayList<String>();
@@ -427,6 +434,141 @@ public final class JsApiLifecycleTest {
         check(conn.equals(java.util.Arrays.asList("connected:null", "failed:PERMISSION_DENIED")), "dct conn lines " + conn);
         check(!trace.records.toString().contains("not allowed"), "exception message kept out of the file");
         check(TraceReplayer.replay(trace).matches(), TraceReplayer.replay(trace).text());
+    }
+
+    /** close() returns while a request is still inside the service; isTerminated() waits for it and the unregistration. */
+    private static void termination() {
+        Time time = new Time();
+        final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        final int[] removals = {0};
+        DctTransport slow = new DctTransport() {
+            public void register(Listener listener) throws Exception {
+                entered.countDown();
+                while (release.getCount() > 0) try { release.await(); } catch (InterruptedException ignored) { }
+            }
+            public void request(byte[] header, byte[] payload) { throw new AssertionError("request after close"); }
+            public void unregister() { removals[0]++; }
+        };
+        final VehicleSession session = new VehicleSession(VehicleType.JS_KR, VehicleSession.Settings.profileDefaults(false)
+                .withTransmissionType(VehicleSession.Settings.TransmissionType.DCT).withDctTemperatureEnabled(true), time, false);
+        session.setStatus(VehicleSession.Mode.NORMAL, null);
+        JsApi.ReaderLifecycle lifecycle = new JsApi.ReaderLifecycle(new Context(), session, VehicleType.JS_KR,
+                true, slow, time, true);
+        session.attachLifecycle(lifecycle);
+        lifecycle.acceptIgnition(true, false);
+        try { check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS), "DCT registration started"); }
+        catch (InterruptedException e) { throw new AssertionError(e); }
+        check(!session.isTerminated(), "terminated while open");
+        session.close();
+        await("other threads end", new Condition() { public boolean met() {
+            return !alive("jsapi-hscan-reader") && !alive("jsapi-restriction-observer") && !alive("jsapi-pgs")
+                    && !alive("jsapi-nmode-setup") && !alive("jsapi-micom-setup") && !alive("jsapi-ignition-setup");
+        } });
+        check(!session.isTerminated() && removals[0] == 0, "terminated during a service call");
+        release.countDown();
+        await("termination", new Condition() { public boolean met() { return session.isTerminated(); } });
+        check(removals[0] == 1, "late registration removed before termination " + removals[0]);
+        System.out.println("PASS JsApi session termination");
+    }
+
+    private interface Condition { boolean met(); }
+    private static void await(String message, Condition condition) {
+        long until = System.nanoTime() + 5000000000L;
+        while (!condition.met()) {
+            check(System.nanoTime() < until, "timed out: " + message);
+            try { Thread.sleep(2); } catch (InterruptedException ignored) { }
+        }
+    }
+    private static JsApi.ReaderLifecycle oemLifecycle(VehicleSession session, Time time) {
+        JsApi.ReaderLifecycle lifecycle = new JsApi.ReaderLifecycle(new Context(), session, VehicleType.JS_KR,
+                true, new Fake(), time, false);
+        lifecycle.retryMillis = 5;
+        session.attachLifecycle(lifecycle);
+        return lifecycle;
+    }
+    private static VehicleSession oemSession(Time time) {
+        VehicleSession session = new VehicleSession(VehicleType.JS_KR, VehicleSession.Settings.profileDefaults(false), time, false);
+        session.setStatus(VehicleSession.Mode.NORMAL, null);
+        return session;
+    }
+
+    /** The PGS manager needs a Looper thread, both listeners are retried, and closing ends the threads. */
+    private static void oemRegistration() {
+        Time time = new Time();
+        final VehicleSession session = oemSession(time);
+        JsApi.ReaderLifecycle lifecycle = oemLifecycle(session, time);
+        lifecycle.acceptIgnition(true, false);
+        PgsManager.failures = 2; PgsManager.attempts = 0;
+        lifecycle.startPgs();
+        await("PGS connection", new Condition() { public boolean met() {
+            return Boolean.TRUE.equals(session.getSignal("pgs.connection").getValue());
+        } });
+        check(PgsManager.attempts == 3, "PGS attempts " + PgsManager.attempts);
+        check(session.getSignal("vehicle.rear_view").getState() == SignalState.NOT_RECEIVED, "no view reported yet");
+        PgsManager.last.send(3);
+        await("rear view on", new Condition() { public boolean met() {
+            return Boolean.TRUE.equals(session.getSignal("vehicle.rear_view").getValue());
+        } });
+        SignalReading<?> view = session.getSignal("vehicle.rear_view");
+        check(Integer.valueOf(3).equals(view.getRawValue()) && "pgs".equals(view.getSourceId()), "rear view raw");
+        time.now += 3600000;
+        lifecycle.acceptIgnition(false, false);
+        lifecycle.acceptIgnition(true, false);
+        check(Boolean.TRUE.equals(session.getSignal("vehicle.rear_view").getValue()), "rear view kept: only changes are reported");
+        PgsManager.last.send(2);
+        await("rear view off", new Condition() { public boolean met() {
+            return Boolean.FALSE.equals(session.getSignal("vehicle.rear_view").getValue());
+        } });
+
+        NModeManager.failures = 2; NModeManager.attempts = 0; NModeManager.missingMethod = false;
+        lifecycle.startNMode();
+        await("N-mode connection", new Condition() { public boolean met() {
+            return Boolean.TRUE.equals(session.getSignal("nmode.connection").getValue());
+        } });
+        check(NModeManager.attempts == 3 && NModeManager.registered, "N-mode attempts " + NModeManager.attempts);
+        session.close();
+        check(!NModeManager.registered && !PgsManager.last.registered(), "close unregisters");
+        await("PGS thread end", new Condition() { public boolean met() { return !alive("jsapi-pgs"); } });
+
+        // A missing method cannot appear later, so it is not tried again.
+        final VehicleSession missing = oemSession(time);
+        NModeManager.attempts = 0; NModeManager.missingMethod = true;
+        oemLifecycle(missing, time).startNMode();
+        await("N-mode ABI failure", new Condition() { public boolean met() {
+            return "ABI_UNAVAILABLE".equals(missing.getSignal("nmode.connection").getErrorCode());
+        } });
+        await("N-mode thread end", new Condition() { public boolean met() { return !alive("jsapi-nmode-setup"); } });
+        check(NModeManager.attempts == 1, "missing method retried");
+        missing.close();
+        NModeManager.missingMethod = false;
+
+        // Closing during the wait ends the retry.
+        VehicleSession waiting = oemSession(time);
+        JsApi.ReaderLifecycle slow = oemLifecycle(waiting, time);
+        slow.retryMillis = 60000;
+        NModeManager.failures = 1; NModeManager.attempts = 0;
+        slow.startNMode();
+        await("first failure", new Condition() { public boolean met() { return NModeManager.attempts == 1; } });
+        waiting.close();
+        await("retry end", new Condition() { public boolean met() { return !alive("jsapi-nmode-setup"); } });
+        check(NModeManager.attempts == 1, "retried after close");
+        System.out.println("PASS JsApi OEM listener Looper, retry, rear view and close");
+    }
+    private static boolean alive(String name) {
+        for (Thread thread : Thread.getAllStackTraces().keySet()) if (name.equals(thread.getName())) return true;
+        return false;
+    }
+
+    private static void supportedList() {
+        for (VehicleType type : VehicleType.values()) {
+            java.util.Set<String> ids = JsApi.supportedSignals(type, true);
+            check(ids.contains("vehicle.rear_view") && ids.contains("vehicle.ignition") && ids.contains("transmission.gear"), type + " common");
+            check(!JsApi.supportedSignals(type, false).contains("vehicle.rear_view"), type + " limited");
+            check(ids.contains("environment.ambient_temperature"), type + " ambient");
+            check(ids.contains("transmission.dct_temperature.odd") == (type == VehicleType.JS_KR), type + " DCT");
+            check(ids.contains("dct.connection") == (type == VehicleType.JS_KR), type + " DCT connection");
+        }
     }
 
     /** @param args a new directory for trace files */
@@ -438,6 +580,9 @@ public final class JsApiLifecycleTest {
         headerAndRecovery(root);
         crossThreadReply(root);
         dctFailureRecorded(root);
+        oemRegistration();
+        termination();
+        supportedList();
         System.out.println("PASS JsApi frame trace recording, limits, recovery and replay");
     }
 }

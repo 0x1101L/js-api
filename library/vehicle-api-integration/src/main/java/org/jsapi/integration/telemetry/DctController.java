@@ -19,6 +19,7 @@ public final class DctController {
     private long deadline, next;
     private int failures;
     private int generation;
+    private int unregistering;
 
     public DctController(DctTransport transport, Clock clock, Sink sink) {
         if (transport == null || clock == null || sink == null) throw new IllegalArgumentException("transport, clock and sink required");
@@ -106,8 +107,10 @@ public final class DctController {
         synchronized (this) {
             if (!unregisterPending) return;
             unregisterPending = false;
+            unregistering++;
         }
         try { transport.unregister(); } catch (Exception ignored) { } catch (LinkageError ignored) { }
+        finally { synchronized (this) { unregistering--; } }
     }
     private void accept(int token, byte[] reply) {
         acceptLocked(token, reply);
@@ -139,6 +142,8 @@ public final class DctController {
         waiting = false; generation++;
         if (registered) { registered = false; unregisterPending = true; }
     }
+    /** No transport call is running or owed. */
+    public synchronized boolean isIdle() { return !calling && !unregisterPending && unregistering == 0; }
     public void close() {
         synchronized (this) { if (closed) return; closed = true; enabled = false; stop(); }
         flushUnregister();

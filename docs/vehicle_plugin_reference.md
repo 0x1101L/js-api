@@ -46,16 +46,18 @@ public static VehicleSession open(Context context, VehicleType type,
 | `Status getStatus()` | 현재 모드와 사유. 신호마다 다른 접근 성공 여부는 해당 신호를 조회한다. |
 | `Set<String> getSupportedSignals()` | 현재 세션의 신호 ID 목록을 읽기 전용 복사본으로 반환한다. 실제 수신 여부는 `getSignal()`로 확인한다. |
 | `SignalReading<?> getSignal(String id)` | 현재 선택된 신호를 설정 단위로 반환한다. |
+| `Map<String, SignalReading<?>> getSignals(Collection<String> ids)` | 여러 신호를 같은 순간의 상태로 읽는다. 받은 순서대로 ID별 결과를 담은 읽기 전용 `Map`이며, 각 값은 `getSignal`과 같다. 읽는 도중에는 새 입력이 반영되지 않는다. 화면을 주기적으로 그리는 앱에 알맞다. |
 | `SignalReading<?> getBaseSignal(String id)` | 같은 신호를 표시 단위 변환 전 값으로 반환한다. |
-| `SignalReading<?> getLastValid(String id)` | 보관 중인 마지막 유효 표본을 기본 단위로 반환한다. 표본이 없거나 초기화됐으면 `null`이다. |
+| `SignalReading<?> getLastValid(String id)` | 보관 중인 마지막 유효 표본을 기본 단위로 반환한다. 표본이 없거나 초기화됐으면 `null`이다. 점화가 바뀌면 차량 신호의 보관값도 지운다. 조회 사이에 들어왔다 사라진 값도 남는다. 셀렉터와 기어의 보관값은 출처와 수신 시각이 같으면 함께 받은 것으로 볼 수 있다. |
 | `Subscription subscribeSignal(String id, SignalListener listener)` | 신청 시점의 현재값을 큐에 넣고 이후 선택한 값의 변경을 전달한다. |
 | `Subscription subscribeStatus(StatusListener listener)` | 신청 시점의 상태를 큐에 넣고 이후 플러그인 상태 변경을 전달한다. |
 | `Settings getSettings()` / `void updateSettings(Settings value)` | 설정을 읽거나 불변 설정 객체 전체를 교체한다. |
-| `void close()` / `boolean isClosed()` | 수집을 닫고 저장된 원시값과 구독을 정리한다. `close()`는 여러 번 호출할 수 있다. |
+| `void close()` / `boolean isClosed()` | 수집을 닫고 저장된 원시값과 구독을 정리한다. `close()`는 여러 번 호출할 수 있다. 이미 시작된 차량·시스템 서비스 호출이 끝나기를 기다리지는 않는다. |
+| `boolean isTerminated()` | `close()`가 끝났고 세션이 시작한 차량·시스템 서비스 호출과 DCT 리스너 해제가 모두 돌아왔으면 `true`. 닫기 전에는 `false`다. 기다리지 않고 바로 반환하며 닫은 뒤에도 부를 수 있다. 서비스가 끝내 응답하지 않으면 계속 `false`이므로 기다리는 쪽에서 시간 제한을 둔다. |
 
-`SignalListener.onSignal(SignalReading<?> reading)`과 `StatusListener.onStatus(Status status)`는 Android 세션의 작업 스레드에서 실행된다. UI 갱신은 메인 스레드로 넘긴다. 콜백 큐가 가득 차면 오래된 미전달 이벤트가 빠질 수 있다. 현재값이 필요하면 조회 메서드를 사용한다.
+`SignalListener.onSignal(SignalReading<?> reading)`과 `StatusListener.onStatus(Status status)`는 Android 세션의 작업 스레드에서 실행된다. UI 갱신은 메인 스레드로 넘긴다. 콜백 큐가 가득 차면 오래된 미전달 이벤트가 빠질 수 있다. 현재값이 필요하면 조회 메서드를 사용한다. 조회 메서드는 어느 스레드에서나 부를 수 있다.
 
-`org.jsapi.core.Subscription.close()`는 해당 구독을 해제한다. 이미 실행 중인 콜백은 마칠 수 있으므로 화면이나 세션을 교체했다면 콜백이 어느 세션에서 왔는지 확인한다. 세션 종료 후 신호·원시값 조회, 구독, 설정 변경은 `IllegalStateException`을 던진다. 빈 신호 ID, `null` 리스너, `null` 설정은 `IllegalArgumentException`의 원인이 된다.
+`org.jsapi.core.Subscription.close()`는 해당 구독을 해제한다. 이미 실행 중인 콜백은 마칠 수 있으므로 화면이나 세션을 교체했다면 콜백이 어느 세션에서 왔는지 확인한다. 세션 종료 후 신호·원시값 조회, 구독, 설정 변경은 `IllegalStateException`을 던진다. 빈 신호 ID, `null` ID 목록, `null` 리스너, `null` 설정은 `IllegalArgumentException`의 원인이 된다.
 
 ## 신호 읽기
 
@@ -91,30 +93,78 @@ public static VehicleSession open(Context context, VehicleType type,
 | `vehicle.ignition` | `Boolean` | 점화 상태 |
 | `vehicle.display_restriction` | `Boolean` | 표시 제한 여부. 조회 실패 시 상태를 확인한다. |
 | `engine.rpm` | `Number` | rpm |
-| `hscan.connection` | `Boolean` | HSCAN 연결 성공 시 `true`. 실패 시 값은 `null`이다. |
+| `vehicle.rear_view` | `Boolean` | [후방 카메라 화면](#후방-카메라-화면) 표시 여부 |
+| `hscan.connection`, `nmode.connection`, `micom.connection`, `ignition.connection`, `pgs.connection` | `Boolean` | 해당 입력의 연결 또는 등록 성공 시 `true`. 실패 시 값은 `null`이고 `getErrorCode()`에 이유가 있다. |
+| `dct.connection` | `Boolean` | JS만. DCT 온도 요청 경로의 등록 성공 시 `true`. 등록이나 요청이 실패하면 값은 `null`이고 `getErrorCode()`에 이유가 있다. 온도 요청이 꺼져 있거나 꺼지면 `NOT_RECEIVED`다. |
+
+등록에 실패한 OEM 입력(N모드, MICOM, 점화, 후방 카메라)은 2초 뒤 다시 시도하고 간격을 30초까지 두 배씩 늘린다. `ABI_UNAVAILABLE`(클래스나 메서드가 없음)은 다시 시도하지 않는다. 등록 성공은 값 수신을 뜻하지 않는다.
 
 ## 프로필별 신호 목록
 
-아래 표는 코드의 `JsApi.open()`이 API 17과 `Build.PRODUCT`의 프로필 일치를 확인했을 때 `VehicleSession.getSupportedSignals()`에 선언하는 세션 지원 후보를 프로필별로 정리한다. `COMMON`은 세 프로필에 선언되고, `JS`, `PD`, `JSN`은 해당 프로필에 추가되는 ID다. `LIMITED` 모드에서는 차량별 후보 대신 `vehicle.display_restriction`과 `hscan.connection`만 선언된다. 목록은 API 계약상의 후보이며 권한 승인, 전송 경로 연결 또는 표본 수신을 보장하지 않는다. 현행 HMD5 펌웨어의 OEM 권한과 실제 신호 수신은 미확인이다.
+`NORMAL` 세션의 `getSupportedSignals()`는 아래 ID를 반환한다. 표의 칸은 그 차종에서 값을 만들 수 있는 입력 경로이고, `—`는 후보가 아니라는 뜻이다. 후보 목록은 권한 승인, 연결 또는 실제 수신을 보장하지 않는다. `LIMITED` 세션은 `vehicle.display_restriction`과 `hscan.connection`만 선언한다. 현행 HMD5의 OEM 권한과 실차 수신은 미확인이다.
 
-| 그룹 | 공통 (JS·PD·JSN) | JS 추가 | PD 추가 | JSN 추가 |
+**모든 차종 공통** `vehicle.ignition`, `vehicle.rear_view`, `vehicle.display_restriction`, `hscan.connection`, `nmode.connection`, `ignition.connection`, `pgs.connection`. JS와 JSN에는 `micom.connection`이, JS에는 `dct.connection`이 추가된다.
+
+| 신호 ID | 단위 | JS | PD | JSN |
 |---|---|---|---|---|
-| 연결·차량 | `vehicle.display_restriction`, `hscan.connection`, `ignition.connection`, `nmode.connection`, `vehicle.ignition` | `micom.connection` | — | `micom.connection` |
-| 주행·엔진 | `vehicle.speed`, `vehicle.acceleration.lateral`, `vehicle.acceleration.longitudinal`, `engine.rpm`, `engine.oil_temperature`, `engine.coolant_temperature`, `engine.power`, `engine.torque`, `engine.boost` | `engine.throttle`, `engine.intake_temperature`, `driver.accelerator_pedal`, `drive.mode` | `engine.throttle`, `engine.intake_temperature`, `driver.accelerator_pedal` | `engine.intake_temperature` |
-| 휠·변속 | `vehicle.wheel_speed.fl`, `vehicle.wheel_speed.fr`, `vehicle.wheel_speed.rl`, `vehicle.wheel_speed.rr` | `transmission.selector`, `transmission.gear` | `transmission.selector`, `transmission.gear` | — |
-| 환경·전기 | — | `environment.ambient_temperature`, `electrical.battery_soc`, `electrical.battery_voltage` | `environment.ambient_temperature`, `electrical.battery_soc`, `electrical.battery_voltage` | `electrical.battery_soc`, `electrical.battery_voltage` |
-| 섀시·안전 | — | `chassis.brake_pressure`, `chassis.steering_angle`, `chassis.steering_rate`, `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `chassis.tcs_enabled`, `chassis.esc_enabled`, `chassis.abs_warning` | 같은 JS 추가 목록 | `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `chassis.steering_rate` |
-| 타이어·계기판 | — | `tire.pressure.fl`, `tire.pressure.fr`, `tire.pressure.rl`, `tire.pressure.rr`, `cluster.average_fuel_economy`, `cluster.range` | `tire.pressure.fl`, `tire.pressure.fr`, `tire.pressure.rl`, `tire.pressure.rr`, `cluster.average_fuel_economy`, `cluster.range` | — |
+| `vehicle.speed` | km/h | MICOM | HSCAN | MICOM |
+| `vehicle.wheel_speed.{fl,fr,rl,rr}` | km/h | N모드 | N모드 | HSCAN · N모드 |
+| `vehicle.acceleration.lateral` | G | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `vehicle.acceleration.longitudinal` | G | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `transmission.selector` | — | HSCAN | HSCAN | — |
+| `transmission.gear` | — | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `drive.mode` | — | HSCAN | — | — |
+| `engine.rpm` | rpm | N모드 | HSCAN · N모드 | N모드 |
+| `engine.throttle` | % | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `driver.accelerator_pedal` | % | HSCAN | HSCAN | — |
+| `engine.oil_temperature` | °C | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `engine.coolant_temperature` | °C | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `engine.intake_temperature` | °C | HSCAN | HSCAN | HSCAN |
+| `engine.power` | PS | N모드 | HSCAN · N모드 | N모드 |
+| `engine.torque` | N·m | N모드 | HSCAN · N모드 | N모드 |
+| `engine.boost` | bar | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `chassis.brake_pressure` | bar | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `chassis.steering_angle` | ° | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `chassis.steering_rate` | °/s | HSCAN | HSCAN | HSCAN |
+| `chassis.tcs_state` | — | — | — | HSCAN |
+| `chassis.esc_state` | — | — | — | HSCAN |
+| `chassis.abs_state` | — | — | — | HSCAN |
+| `chassis.tcs_enabled` | — | HSCAN | HSCAN | — |
+| `chassis.esc_enabled` | — | HSCAN | HSCAN | — |
+| `chassis.abs_warning` | — | HSCAN | HSCAN | — |
+| `tire.pressure.{fl,fr,rl,rr}` | psi | HSCAN · N모드 | HSCAN · N모드 | N모드 |
+| `environment.ambient_temperature` | °C | N모드 | HSCAN | N모드 |
+| `electrical.battery_soc` | % | HSCAN | HSCAN | HSCAN |
+| `electrical.battery_voltage` | V | HSCAN | HSCAN | HSCAN |
+| `cluster.average_fuel_economy` | km/L | HSCAN | — | — |
+| `cluster.range` | km | HSCAN | — | — |
 
-### HSCAN 디코더 프로필
+- 두 경로가 적힌 신호는 유효한 HSCAN 값을 먼저 쓴다.
+- JS·JSN의 `vehicle.speed`는 MICOM 정수에 N모드의 속도 단위 정보를 적용한 값이다. 단위 정보를 받기 전에는 유효한 값이 없다.
+- `chassis.{tcs,esc,abs}_state`는 JSN, `chassis.tcs_enabled`·`esc_enabled`·`abs_warning`은 JS·PD 후보다. 이름이 비슷하지만 서로 대신하지 않는다.
+- `chassis.steering_angle`은 화면에 표시하는 방향의 값이다. 차량이 보낸 원시 부호를 뒤집은 결과이므로 앱에서 다시 뒤집지 않는다. 0은 부호 없는 0이다. 좌우 대응은 Dashboard가 운전자 보고에 맞춰 정한 규칙이며 차종별 실차 대조는 하지 않았다.
+- `engine.power`, `engine.torque`, `engine.boost`, 기어 조합, 시험 연비처럼 여러 입력을 합친 값의 수신 시각은 가장 오래된 입력의 시각이다. 만료도 그 시각부터 센다. 직전에 거부된 입력보다 앞선 시각이 올 수 있다.
+- e-LSD 신호는 근거가 없어 제공하지 않는다.
 
-이 목록은 `TelemetryInput.hscanSignalIds()`가 해당 프로필 디코더 경로에 연결하는 신호 ID다. 세션 지원 목록보다 좁으며, HSCAN 외 입력(MICOM 등)에서 제공하는 세션 후보를 포함하지 않는다. 유효 패킷 수신도 개별 표본의 가용 상태로 확인해야 한다.
+### 변속 단과 셀렉터
 
-| 프로필 | HSCAN 디코더 후보 |
-|---|---|
-| JS | `engine.rpm`, `engine.oil_temperature`, `engine.coolant_temperature`, `vehicle.speed`, `engine.throttle`, `chassis.brake_pressure`, `vehicle.acceleration.lateral`, `vehicle.acceleration.longitudinal`, `chassis.steering_angle`, `environment.ambient_temperature`, `engine.power`, `engine.torque`, `engine.boost`, `tire.pressure.{fl,fr,rl,rr}`, `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `electrical.battery_soc`, `electrical.battery_voltage`, `chassis.steering_rate`, `engine.intake_temperature`, `driver.accelerator_pedal`, `chassis.tcs_enabled`, `chassis.esc_enabled`, `chassis.abs_warning`, `cluster.average_fuel_economy`, `cluster.range`, `transmission.selector`, `transmission.gear`, `drive.mode` |
-| PD | `engine.rpm`, `engine.oil_temperature`, `engine.coolant_temperature`, `vehicle.speed`, `engine.throttle`, `chassis.brake_pressure`, `vehicle.acceleration.lateral`, `vehicle.acceleration.longitudinal`, `chassis.steering_angle`, `environment.ambient_temperature`, `engine.power`, `engine.torque`, `engine.boost`, `tire.pressure.{fl,fr,rl,rr}`, `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `electrical.battery_soc`, `electrical.battery_voltage`, `chassis.steering_rate`, `engine.intake_temperature`, `driver.accelerator_pedal`, `chassis.tcs_enabled`, `chassis.esc_enabled`, `chassis.abs_warning`, `cluster.average_fuel_economy`, `cluster.range`, `transmission.selector`, `transmission.gear` |
-| JSN | `vehicle.wheel_speed.{fl,fr,rl,rr}`, `chassis.tcs_state`, `chassis.esc_state`, `chassis.abs_state`, `electrical.battery_soc`, `electrical.battery_voltage`, `chassis.steering_rate`, `engine.intake_temperature` |
+`transmission.selector`는 `P`, `R`, `N`, `D`, `M` 중 하나인 문자열, `transmission.gear`는 1~7의 정수다. 함께 표시할 때는 [`getSignals`](#vehiclesession)로 한 번에 읽는다.
+
+| 셀렉터 | 기어 | 의미 |
+|---|---|---|
+| `P`, `R`, `N` | `null` | 전진 단수가 없다. 셀렉터가 바뀌는 순간 두 경로의 기어를 모두 비운다. |
+| `D`, `M` | 1~7 | 같은 셀렉터 구간에서 받은 단수 |
+| `D`, `M` | `null` | 셀렉터만 확인됐다. HSCAN의 이전 단수는 비운다. |
+| `null` | 1~7 | N모드 경로의 단수만 있다. 셀렉터는 추측하지 않는다. |
+| `null` | `null` | 받은 값이 없거나 알 수 없는 값이다. |
+
+같은 셀렉터가 반복 수신돼도 오래된 단수의 수신 시각은 갱신되지 않는다. 후방 카메라 화면이 켜지면 기어를 비우고, 새 기어를 받아야 다시 채운다.
+
+### 후방 카메라 화면
+
+`vehicle.rear_view`는 `Boolean`이다. `getRawValue()`에는 OEM이 보낸 정수가 들어 있고, 1 또는 3이면 `true`다. 이 판정은 Dashboard에서 쓰던 규칙이며 각 정수의 의미는 실차에서 확인하지 않았다. OEM은 화면이 바뀔 때만 알리므로 시간 만료가 없고 점화가 바뀌어도 유지한다. 첫 변경 전에는 `NOT_RECEIVED`다. `NOT_RECEIVED`를 꺼짐으로 해석하지 않는다.
+
+### JS 전용 추가 신호
 
 JS 프로필은 위 목록에 더해 다음 신호를 지원 후보로 선언한다. 호스트 Fake 검사로 확인한 범위이며 현행 HMD5의 권한·ABI와 Android 런타임, 실차 수신은 확인하지 않았다.
 
@@ -124,7 +174,7 @@ JS 프로필은 위 목록에 더해 다음 신호를 지원 후보로 선언한
 | `transmission.type` | 없음 | 변속기 종류. 값은 `DCT`, `MANUAL`, `UNKNOWN` 문자열이다. `Settings`의 명시 값이 우선이고 `AUTO`이면 관찰로 DCT만 추정하며, 추정하지 못하면 `UNKNOWN`이다(자동 추정은 `MANUAL`을 내지 않는다) |
 | `transmission.dct_temperature.odd`, `.even` | °C | DCT 클러치 온도. `Settings.withDctTemperatureEnabled(true)`이고 변속기 종류가 DCT일 때만 요청을 보낸다. 만료 5초 |
 
-DCT 온도 요청은 기본 꺼짐이다. 끄거나 조건이 깨지면 중지하고 리스너를 해제한다. 후방 카메라 화면(PGS) 상태는 신호로 내보내지 않고 후진 중 기어 값을 무효화하는 데에만 쓴다. 시프트 가이드는 API 신호가 아니라 앱이 `engine.rpm`, `vehicle.speed`, `transmission.gear`와 수신 시각으로 계산한다.
+DCT 온도 요청은 기본 꺼짐이다. 끄거나 조건이 깨지면 중지하고 리스너를 해제한다. 시프트 가이드는 API 신호가 아니라 앱이 `engine.rpm`, `vehicle.speed`, `transmission.gear`와 수신 시각으로 계산한다.
 
 ## 설정과 단위
 

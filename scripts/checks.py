@@ -16,7 +16,7 @@ MODULE_GROUPS = {'vehicle-api-core': 'library', 'vehicle-api-integration': 'libr
 CHECKS = ('vehicle-api-core', 'hscan-read', 'hscan-mux-read', 'micom-read', 'provider-read',
           'provider-observe', 'hscan-diagnostic-broadcast', 'nmode-performance',
           'tappservice-read', 'vehicle-api-integration', 'hscan-tester',
-          'diagnostic-sanitizer')
+          'diagnostic-sanitizer', 'field-session')
 PROPS = ('ro.build.version.release', 'ro.build.version.sdk', 'ro.build.fingerprint',
          'ro.product.name', 'ro.product.model', 'ro.build.product',
          'ro.mobis.emobin', 'ro.mobis.targetdir', 'ro.daudio.telematics.features')
@@ -447,8 +447,8 @@ def main():
     if args.mode == 'host':
         for name in CHECKS:
             print('Checking', name, flush=True)
-            if name == 'diagnostic-sanitizer':
-                command = [sys.executable, str(ROOT / 'scripts' / 'test_diagnostic_sanitizer.py')]
+            if name in ('diagnostic-sanitizer', 'field-session'):
+                command = [sys.executable, str(ROOT / 'scripts' / ('test_' + name.replace('-', '_') + '.py'))]
             else:
                 command = ['sh', str(ROOT / MODULE_GROUPS.get(name, 'probes') / name / 'check.sh')]
             results.append(execute(name, command, 120))

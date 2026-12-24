@@ -77,8 +77,10 @@ FAKES="$ROOT/probes/hscan-diagnostic-broadcast/src/test/fakes"
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" \
   org.jsapi.tester.FirstTestEvidenceHostTest
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -classpath "$WORK/classes" -d "$WORK/testclasses" \
-  "$HERE/src/test/java/org/jsapi/tester/TraceHeaderHostTest.java"
+  "$HERE/src/test/java/org/jsapi/tester/TraceHeaderHostTest.java" \
+  "$HERE/src/test/java/org/jsapi/tester/FieldRecordHostTest.java"
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" org.jsapi.tester.TraceHeaderHostTest
+"$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" org.jsapi.tester.FieldRecordHostTest
 "$JDK/bin/jar" cf "$WORK/classes.jar" -C "$WORK/classes" .
 JAVA_HOME="$JDK" "$TOOLS/d8" --min-api 17 --lib "$SDK_JAR" --lib "$WORK/compile-only-stubs.jar" \
   --output "$WORK/dex" "$WORK/classes.jar"

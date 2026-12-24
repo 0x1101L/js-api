@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private Button saveButton;
     private volatile boolean scanning;
     private volatile boolean scanStarted;
+    private String fieldRequest;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -42,6 +43,8 @@ public final class MainActivity extends Activity {
         firstTestButton.setText("첫 실차 시험 · 누적거리 및 Bluetooth 오디오");
         Button pluginButton = new Button(this);
         pluginButton.setText("차량 플러그인 및 원시 데이터 점검");
+        Button fieldButton = new Button(this);
+        fieldButton.setText("현장 기록 시작 (주행 전에 켜 두기)");
         status = new TextView(this);
         status.setText("정차 상태에서 한 번 실행하세요. 값·raw payload는 저장하지 않습니다.\n"
                 + "등록·조회 성공은 실차 값의 의미나 최신성을 증명하지 않습니다.\n");
@@ -52,6 +55,7 @@ public final class MainActivity extends Activity {
         layout.addView(saveButton);
         layout.addView(firstTestButton);
         layout.addView(pluginButton);
+        layout.addView(fieldButton);
         layout.addView(scroll);
         setContentView(layout);
 
@@ -71,7 +75,33 @@ public final class MainActivity extends Activity {
                 if (!scanning) startActivity(new Intent(MainActivity.this, PluginTestActivity.class));
             }
         });
+        fieldButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View view) {
+                if (!scanning) startActivity(new Intent(MainActivity.this, FieldSessionActivity.class));
+            }
+        });
+        takeRequest(getIntent());
         bindApiService();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        takeRequest(intent);
+        runRequest();
+    }
+
+    /** The field script asks for the same read-only scan or save as the buttons. */
+    private void takeRequest(Intent intent) {
+        String request = intent == null ? null : intent.getStringExtra("field");
+        if ("scan".equals(request) || "save".equals(request)) fieldRequest = request;
+    }
+
+    private void runRequest() {
+        if (fieldRequest == null || scanning || vehicleApi == null || !vehicleApi.isConnected()) return;
+        String request = fieldRequest;
+        fieldRequest = null;
+        if ("save".equals(request) && scanStarted) saveLatest(); else runScan();
     }
 
     @Override protected void onDestroy() {
@@ -93,6 +123,7 @@ public final class MainActivity extends Activity {
                             scanButton.setEnabled(true);
                             status.setText("API 서비스에 연결됐습니다. 정차 상태에서 실행하세요.\n"
                                     + render());
+                            runRequest();
                         }
 
                         public void onDisconnected(VehicleApiClient disconnected) {

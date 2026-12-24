@@ -16,6 +16,8 @@ public final class VehiclePluginConsumerCompile {
         try {
             session.getStatus();
             session.getSignal("vehicle.speed");
+            session.getSignals(java.util.Arrays.asList("transmission.selector", "transmission.gear"))
+                    .get("transmission.gear").getState();
             session.getRawSnapshot();
             Subscription status = session.subscribeStatus(new VehicleSession.StatusListener() {
                 public void onStatus(VehicleSession.Status update) { update.getMode(); }
@@ -23,6 +25,7 @@ public final class VehiclePluginConsumerCompile {
             status.close();
         } finally {
             session.close();
+            session.isTerminated();
         }
     }
 }
