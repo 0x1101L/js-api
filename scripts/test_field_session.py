@@ -5,10 +5,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -255,6 +257,70 @@ class FieldSessionTest(unittest.TestCase):
                               env=dict(os.environ, FAKE_STATE=str(self.state), PYTHONDONTWRITEBYTECODE='1'), timeout=60)
         self.assertEqual(0, done.returncode, done.stdout)
         self.assertIn('떠나기 전에', done.stdout)
+
+    def cut_while_waiting(self, number, *args):
+        """주행 단계의 답을 기다리는 동안 신호를 보낸다."""
+        environment = dict(os.environ, FAKE_STATE=str(self.state), PYTHONDONTWRITEBYTECODE='1')
+        process = subprocess.Popen([sys.executable, str(SCRIPT), 'run', *args, '--adb', str(self.adb), '--kit', str(self.kit),
+                                    '--out', str(self.out), '--pace', '0'], stdin=subprocess.PIPE, text=True, env=environment,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        process.stdin.write('\n')
+        process.stdin.flush()
+        for line in process.stdout:
+            if line.startswith('  Enter='):
+                break
+        time.sleep(0.3)
+        before = self.calls().count('org.jsapi.tester/.MainActivity')
+        process.send_signal(number)
+        output = process.stdout.read()
+        process.stdin.close()
+        self.assertEqual(-number if number == signal.SIGKILL else 1, process.wait(30), output)
+        # 차 화면을 바꾸면 주행 기록이 끝나므로 그대로 둔다.
+        self.assertEqual(before, self.calls().count('org.jsapi.tester/.MainActivity'))
+        return output
+
+    def test_signal_leaves_a_reason_and_resume_continues_the_same_step(self):
+        output = self.cut_while_waiting(signal.SIGTERM, '--short', '--from', 'DRIVE')
+        self.assertIn('--resume', output)
+        folder, records = self.session(), self.records()
+        self.assertEqual('SIGTERM', [r for r in records if r['kind'] == 'signal'][0]['name'])
+        self.assertIn('SIGTERM', records[-1]['reason'])
+        done = self.play('run', '--resume')
+        self.assertEqual(0, done.returncode, done.stdout)
+        self.assertEqual([folder], [p for p in self.out.iterdir() if p.is_dir()])
+        steps = [r['step'] for r in self.records() if r['kind'] == 'step']
+        self.assertEqual(['DRIVE_RECORD', 'DRIVE_RECORD', 'DRIVE_JSAPI', 'RESTART_JSAPI', 'BACK_TO_LEGACY'], steps)
+        self.assertEqual('done', self.records()[-1]['reason'])
+
+    def test_killed_run_is_noticed_by_the_next_one(self):
+        self.cut_while_waiting(signal.SIGKILL, '--from', 'DRIVE')
+        self.assertEqual('step', self.records()[-1]['kind'])
+        # 이어서 한 단계를 답한 뒤 입력이 끝나도 이유가 남고, 다음에는 그다음 단계부터 한다.
+        done = self.play('run', '--resume', answers='\n')
+        self.assertEqual(1, done.returncode, done.stdout)
+        self.assertIn('이유를 남기지 못하고', done.stdout)
+        ends = [r for r in self.records() if r['kind'] == 'run_end']
+        self.assertEqual(['lost', '입력이 끝났습니다'], [r['reason'] for r in ends])
+        self.assertTrue(ends[0]['last_log'])
+        done = self.play('run', '--resume')
+        self.assertEqual(0, done.returncode, done.stdout)
+        self.assertEqual(['DRIVE_RECORD'] * 2 + ['DRIVE_JSAPI'] * 2 + ['DRIVE_LEGACY', 'RESTART_JSAPI', 'BACK_TO_LEGACY'],
+                         [r['step'] for r in self.records() if r['kind'] == 'step'])
+
+    def test_unexpected_error_leaves_its_place(self):
+        (self.kit / 'broken.py').write_text(
+            'import sys; sys.path.insert(0, %r); import field_session as f\n'
+            'def fail(self): raise ValueError("SECRETSERIAL")\n'
+            'f.Session.uptime = fail; f.main()\n' % str(SCRIPT.parent))
+        done = subprocess.run([sys.executable, str(self.kit / 'broken.py'), 'run', '--from', 'RESTART', '--adb', str(self.adb),
+                               '--kit', str(self.kit), '--out', str(self.out), '--pace', '0'], input='\n' * 9, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+                              env=dict(os.environ, FAKE_STATE=str(self.state), PYTHONDONTWRITEBYTECODE='1'))
+        self.assertEqual(1, done.returncode, done.stdout)
+        self.assertIn('ValueError (broken.py:2)', self.records()[-1]['reason'])
+        self.assertNotIn('SECRETSERIAL', done.stdout + (self.session() / 'session.jsonl').read_text())
 
     def test_newer_dashboard_in_the_car_is_kept_and_used(self):
         manifest = json.loads((self.kit / 'manifest.json').read_text())

@@ -4,7 +4,8 @@
   python3 field_session.py check       집에서: 파일과 adb 확인 (차 없이)
   python3 field_session.py run         차에서: 처음부터 끝까지 안내
   python3 field_session.py run --short 차에서: 핵심만
-  python3 field_session.py run --from DRIVE   중단한 곳부터 이어서
+  python3 field_session.py run --resume       끊긴 단계부터 같은 폴더에 이어서
+  python3 field_session.py run --from DRIVE   고른 묶음부터 같은 폴더에 이어서
   python3 field_session.py collect     지금까지 쌓인 기록만 가져와 묶기
   python3 field_session.py rollback    되돌리기용 Dashboard 설치
 
@@ -18,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -91,8 +93,15 @@ class Stop(Exception):
     pass
 
 
+class Cut(Stop):
+    """사용자가 멈춘 것이 아니라 스크립트만 끝나는 경우. 차 안의 기록은 계속되므로 건드리지 않는다."""
+
+
 def say(text=''):
-    print(text, flush=True)
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass  # 터미널이 사라져도 기록은 마저 쓴다.
 
 
 def digest(path):
@@ -174,7 +183,7 @@ class Session:
         self.adb = Adb(args.adb)
         root = Path(args.out).resolve()
         old = sorted(p for p in root.glob('session-*') if p.is_dir())
-        if old and (args.mode == 'collect' or getattr(args, 'start', None)):
+        if old and (args.mode == 'collect' or getattr(args, 'start', None) or getattr(args, 'resume', False)):
             self.dir = old[-1]
         else:
             # 되돌리기 폴더가 섞이면 이어 하기가 엉뚱한 폴더를 고른다.
@@ -194,7 +203,7 @@ class Session:
         try:
             answer = input('> ').strip()
         except EOFError:
-            raise Stop('입력이 끝났습니다')
+            raise Cut('입력이 끝났습니다')
         if answer == 'q':
             raise Stop('사용자가 멈췄습니다')
         return answer
@@ -483,20 +492,98 @@ class Session:
         time.sleep(4 * self.args.pace)
 
     # 전체 ---------------------------------------------------------------
+    def history(self):
+        path, out = self.dir / 'session.jsonl', []
+        for line in path.read_text(encoding='utf-8').splitlines() if path.is_file() else ():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass  # 쓰다가 꺼진 줄
+        return out
+
+    def watch_signals(self):
+        """종료 신호가 오면 이유부터 남긴다. 강제 종료(SIGKILL)와 전원 꺼짐은 잡을 수 없어 다음 실행이 알아낸다."""
+        def cut(number, _):
+            for one in watched:
+                signal.signal(one, signal.SIG_IGN)
+            name = signal.Signals(number).name
+            self.note('signal', name=name)
+            raise Cut('종료 신호 %s' % name)
+        # nohup처럼 이미 무시하기로 한 신호는 그대로 둔다.
+        watched = [one for one in (signal.SIGTERM, getattr(signal, 'SIGHUP', None))
+                   if one and signal.getsignal(one) != signal.SIG_IGN]
+        for one in watched:
+            signal.signal(one, cut)
+
+    def check_lost(self, past):
+        runs = [one for one in past if one.get('kind') in ('run', 'run_end')]
+        if runs and runs[-1]['kind'] == 'run':
+            log = self.dir / 'logcat.txt'
+            last = datetime.datetime.fromtimestamp(log.stat().st_mtime).isoformat(timespec='seconds') if log.is_file() else None
+            self.note('run_end', reason='lost', last_note=past[-1].get('pc_time'), last_log=last)
+            say('지난 실행은 이유를 남기지 못하고 꺼졌습니다. 마지막 로그 시각: %s' % (last or '없음'))
+
     def play(self):
+        past = self.history()
+        self.check_lost(past)
+        if self.args.resume:
+            self.args.short = self.args.short or [one.get('short') for one in past if one.get('kind') == 'run'][-1:] == [True]
+        self.note('run', short=self.args.short, start=self.args.start, resume=self.args.resume)
+        self.watch_signals()
+        try:
+            self.note('run_end', reason=self.guide(past))
+        except Cut as reason:
+            self.cut_off(str(reason))
+        except (Stop, KeyboardInterrupt) as reason:
+            self.note('run_end', reason=str(reason) or 'interrupt')
+            raise
+        except Exception as failure:
+            # 메시지에는 기기 번호가 섞일 수 있어 종류와 위치만 남긴다.
+            trace = failure.__traceback__
+            while trace.tb_next:
+                trace = trace.tb_next
+            self.cut_off('%s (%s:%d)' % (type(failure).__name__, Path(trace.tb_frame.f_code.co_filename).name, trace.tb_lineno))
+
+    def cut_off(self, reason):
+        self.note('run_end', reason=reason)
+        if self.log:
+            self.log.stop()
+        say('\n스크립트가 끝납니다: %s. 차 안의 기록은 그대로 두었습니다.' % reason)
+        say('같은 폴더에 이어서 하려면: python3 field_session.py run --resume (그만하려면 collect)')
+        raise SystemExit(1)
+
+    def unfinished(self, past):
+        """마지막으로 하던 묶음의 번호와 이미 답한 단계. 묶음을 아직 시작하지 않았으면 단계 자리에 None."""
+        names = [stage[0] for stage in STAGES]
+        # --from으로 다시 한 묶음에서 예전 답을 이번 답으로 세지 않는다.
+        begin = max([i for i, one in enumerate(past) if one.get('kind') == 'run' and not one.get('resume')], default=0)
+        marks = [one for one in past[begin:] if one.get('kind') in ('step', 'stage_skipped')]
+        if not marks:
+            start = past[begin].get('start') if past else None
+            return names.index(start) if start else -1, None
+        if marks[-1]['kind'] == 'stage_skipped':
+            return names.index(marks[-1]['stage']) + 1, None
+        return names.index(marks[-1]['stage']), {one['step'] for one in past[begin:] if one.get('kind') == 'answer'}
+
+    def guide(self, past):
         self.connect()
         self.identify()
         self.log = LogStream(self.adb, self.dir / 'logcat.txt')
         self.log.start()
         names = [stage[0] for stage in STAGES]
-        first = names.index(self.args.start) if self.args.start else -1
+        first, answered = names.index(self.args.start) if self.args.start else -1, None
+        if self.args.resume:
+            first, answered = self.unfinished(past)
+            say('이어서 할 곳: %s' % ('준비와 설치' if first < 0 else names[first] if first < len(names) else '마무리'))
         try:
             if first < 0:
                 self.prepare()
             for stage, title, core, steps in STAGES[max(first, 0):]:
                 chosen = [s for s in steps if s[4] or not self.args.short]
                 say('\n==== %s ====' % title)
-                if self.ask('차를 이 상태로 만들고 Enter를 누르세요. (s = 이 묶음 건너뜀)') == 's':
+                if answered is not None:
+                    chosen, answered = [s for s in chosen if s[0] not in answered], None
+                elif self.ask('차를 이 상태로 만들고 Enter를 누르세요. (s = 이 묶음 건너뜀)') == 's':
                     self.note('stage_skipped', stage=stage)
                     continue
                 for name, screen, seconds, text, _ in chosen:
@@ -506,15 +593,19 @@ class Session:
                         self.collect(name)
                 self.finish_stage(stage)
             say('\n모든 단계가 끝났습니다.')
+            result = 'done'
+        except Cut:
+            raise
         except (Stop, KeyboardInterrupt) as reason:
+            result = str(reason) or 'interrupt'
             say('\n멈춥니다: %s' % (reason or 'Ctrl-C'))
             if self.installing:
                 say('설치가 끝나지 않았습니다. 다시 하려면: python3 field_session.py run (끝난 앱은 건너뜁니다)')
             else:
-                say('이어서 하려면: python3 field_session.py run --from <%s>' % '|'.join(names))
-            self.note('stopped', reason=str(reason) or 'interrupt')
-        finally:
-            self.close()
+                say('이어서 하려면: python3 field_session.py run --resume (묶음을 고르려면 --from <%s>)' % '|'.join(names))
+            self.note('stopped', reason=result)
+        self.close()
+        return result
 
     def finish_stage(self, stage):
         self.ensure()
@@ -622,6 +713,7 @@ def main():
     parser.add_argument('mode', choices=('check', 'run', 'collect', 'rollback'))
     parser.add_argument('--short', action='store_true', help='핵심 단계만')
     parser.add_argument('--from', dest='start', choices=[stage[0] for stage in STAGES], help='이 묶음부터 이어서')
+    parser.add_argument('--resume', action='store_true', help='끊긴 단계부터 같은 폴더에 이어서')
     parser.add_argument('--adb', default=os.environ.get('ADB') or shutil.which('adb')
                         or str(Path.home() / 'Library/Android/sdk/platform-tools/adb'))
     parser.add_argument('--serial', help='기기가 여러 대일 때만')
@@ -657,6 +749,7 @@ def work(session, args):
         session.show(DASH, 'ROLLBACK')
         session.bundle()
         raise SystemExit(0 if done else 1)
+    session.check_lost(session.history())
     session.close()
 
 

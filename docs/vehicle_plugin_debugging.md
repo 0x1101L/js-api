@@ -64,7 +64,11 @@
 ```sh
 python3 field_session.py check   # 차 없이 파일과 adb 확인
 python3 field_session.py run     # 차에서 단계별 진행
+python3 field_session.py run --resume   # 끊긴 단계부터 같은 폴더에 이어서
 ```
+
+- 차는 `ro.product.name`으로 확인한다. `ro.build.product`는 빌드마다 달라 기록만 한다. 차에 더 높은 versionCode가 있으면 그 앱은 설치하지 않고 있는 버전으로 진행한다.
+- 스크립트가 종료 신호, 입력 끊김, 예외로 끝나면 이유를 `session.jsonl`의 `run_end`에 남기고 차의 화면과 기록은 건드리지 않는다. 강제 종료나 전원 꺼짐은 그 순간에 남길 수 없으므로 다음 `--resume`이나 `collect`가 `lost`와 마지막 로그 시각을 적는다.
 
 ## 파일 가져오기
 
