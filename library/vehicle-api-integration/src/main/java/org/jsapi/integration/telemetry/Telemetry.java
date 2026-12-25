@@ -83,7 +83,14 @@ public final class Telemetry {
         if(!js||trialAt<0||now<trialAt||now-trialAt>=JS_FAST_STALE_MS||!sample(7,now).valid||trialFuelLitres<=0)return Float.NaN;
         return (float)(trialDistanceKm/trialFuelLitres);
     }
-    private int speedUnit=-1, rearView, rawSpeed;
+    private static final int UNIT_NOT_RECEIVED=-1,UNIT_MALFORMED=-2;
+    private int speedUnit=UNIT_NOT_RECEIVED, rearView, rawSpeed;
+    // The units packet only comes when its contents change, so a new JS session can run for minutes without one.
+    // Until then JS uses the last unit this object received, km/h at first. Kept across clear().
+    private int jsLastSpeedUnit;
+    /** JS only: no units packet since the last clear, so speed is scaled with an assumed unit. */
+    public synchronized boolean jsSpeedUnitAssumed(){return js&&speedUnit==UNIT_NOT_RECEIVED;}
+    private int speedUnit(){return jsSpeedUnitAssumed()?jsLastSpeedUnit:speedUnit;}
     private boolean pd,js,jsn,supported;
     private final PdTelemetryDecoder pdDecoder=new PdTelemetryDecoder(new PdTelemetryDecoder.Sink(){
         public void put(int i,float v,boolean ok,long now){Telemetry.this.put(i,v,ok,now);}
@@ -203,7 +210,7 @@ public final class Telemetry {
     /** Source label comes from the observed API path; unavailable provenance stays unknown. */
     public synchronized String source(int i){return i<0||i>=sources.length||sources[i]==null?"unknown":sources[i];}
     public synchronized void clear() {
-        speedUnit=-1; rearView=0; rawSpeed=0;
+        speedUnit=UNIT_NOT_RECEIVED; rearView=0; rawSpeed=0;
         dctTemperatures=DctTemperatures.UNKNOWN;
         jsDualTemperatureObserved=false;
         clearFuelTrial();
@@ -240,11 +247,18 @@ public final class Telemetry {
     public synchronized void speed(int raw,long now) {
         writeSource="speed";
         if(!js||raw>=0&&raw<511)rawSpeed=raw;
-        put(7,speedUnit==1?raw*1.609344f:raw,speedUnit>=0 && raw>=0 && raw<511,now);
+        int unit=speedUnit();
+        put(7,unit==1?raw*1.609344f:raw,unit>=0 && raw>=0 && raw<511,now);
     }
     public synchronized void units(byte[] b,long now) {
         writeSource="nmode";
-        speedUnit=b!=null && b.length>=3?(b[0]&1):-1;
+        boolean assumed=jsSpeedUnitAssumed();
+        speedUnit=b!=null && b.length>=3?(b[0]&1):UNIT_MALFORMED;
+        if(js&&speedUnit>=0){
+            // Distance summed with a wrongly assumed unit is wrong.
+            if(assumed&&jsLastSpeedUnit!=speedUnit)clearFuelTrial();
+            jsLastSpeedUnit=speedUnit;
+        }
         int unit=b!=null && b.length>=3?(b[0]>>1)&3:0;
         int raw=b!=null && b.length>=3?b[unit==2?2:1]&255:255;
         // JSN OEM ranges and offsets; the dashboard consistently shows Celsius.

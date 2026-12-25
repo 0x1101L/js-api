@@ -132,6 +132,29 @@ public final class JsApiLifecycleTest {
         lifecycle.tickDct();
         check(fake.requests == 4 && fake.removals == 4, "closed session remains stopped");
         System.out.println("PASS JsApi lifecycle settings, session close, reverse and ignition");
+        assumedSpeedUnit();
+    }
+
+    /** An assumed unit is visible to apps in the reading's detail until the vehicle sends the unit. */
+    private static void assumedSpeedUnit() {
+        Rig rig = new Rig(VehicleType.JS_KR, true, false);
+        rig.lifecycle.acceptIgnition(true, false);
+        rig.lifecycle.acceptMicom(42, ++rig.time.now);
+        SignalReading<?> speed = rig.session.getSignal("vehicle.speed");
+        check(speed.isAvailable() && Float.valueOf(42).equals(speed.getValue()) && speed.getErrorCode() == null
+                && JsApi.DETAIL_UNIT_ASSUMED.equals(speed.getDetail()), "assumed unit detail");
+        rig.lifecycle.acceptNMode("units", new byte[] {2, 0x2e, 0x52}, ++rig.time.now);
+        SignalReading<?> known = rig.session.getSignal("vehicle.speed");
+        check(Float.valueOf(42).equals(known.getValue()) && known.getDetail() == null
+                && known.getReceivedAtMillis() == speed.getReceivedAtMillis(), "confirmed unit detail");
+        rig.lifecycle.acceptMicom(43, ++rig.time.now);
+        check(rig.session.getSignal("vehicle.speed").getDetail() == null, "known unit detail");
+        rig.lifecycle.acceptIgnition(false, false);
+        rig.lifecycle.acceptIgnition(true, false);
+        check(rig.session.getSignal("vehicle.speed").getValue() == null, "ignition clears speed");
+        rig.lifecycle.acceptMicom(44, ++rig.time.now);
+        check(JsApi.DETAIL_UNIT_ASSUMED.equals(rig.session.getSignal("vehicle.speed").getDetail()), "assumed again");
+        rig.session.close();
     }
 
     // ---- Frame trace recording ----

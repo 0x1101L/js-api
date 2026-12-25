@@ -121,6 +121,66 @@ public final class TelemetryInputReplayTest {
             feed.session.close();
         }
     }
+    private static void expectSpeed(Feed feed, float wanted, long receivedAt, boolean assumed, String step) {
+        SignalReading<?> speed = feed.session.getSignal("vehicle.speed");
+        if (!(speed.getValue() instanceof Float) || Math.abs(((Float) speed.getValue()).floatValue() - wanted) > 0.001f
+                || speed.getReceivedAtMillis() != receivedAt || feed.input.isSpeedUnitAssumed() != assumed)
+            throw new AssertionError(step + ": " + speed.getValue() + " at " + speed.getReceivedAtMillis());
+    }
+    /** The vehicle sends the units packet only when it changes, so JS must not wait for one. */
+    private static void speedBeforeUnits() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        feed.input.onMicomSpeed(100, ++feed.now[0]);
+        long received = feed.now[0];
+        expectSpeed(feed, 100, received, true, "km/h before units");
+        feed.input.onNModeUnits(new byte[] {2, 0x2e, 0x52}, ++feed.now[0]);
+        expectSpeed(feed, 100, received, false, "units confirm km/h");
+        feed.input.reset();
+        feed.input.onMicomSpeed(100, ++feed.now[0]);
+        received = feed.now[0];
+        expectSpeed(feed, 100, received, true, "km/h after reset");
+        feed.input.onNModeUnits(new byte[] {3, 0x2e, 0x52}, ++feed.now[0]);
+        expectSpeed(feed, 160.9344f, received, false, "first units replace the assumed number");
+        feed.input.reset();
+        feed.input.onMicomSpeed(100, ++feed.now[0]);
+        expectSpeed(feed, 160.9344f, feed.now[0], true, "last unit after reset");
+        // A malformed packet means the unit may have changed, so nothing is assumed after it.
+        feed.input.onNModeUnits(new byte[] {2, 0}, ++feed.now[0]);
+        feed.input.onMicomSpeed(100, ++feed.now[0]);
+        if (feed.session.getSignal("vehicle.speed").getValue() != null || feed.input.isSpeedUnitAssumed())
+            throw new AssertionError("malformed units kept a speed");
+        feed.input.onNModeUnits(new byte[] {2, 0x2e, 0x52}, ++feed.now[0]);
+        feed.input.onMicomSpeed(511, ++feed.now[0]);
+        if (feed.session.getSignal("vehicle.speed").getValue() != null) throw new AssertionError("invalid raw speed");
+        feed.session.close();
+        for (VehicleType type : new VehicleType[] {VehicleType.PD_KR, VehicleType.JSN_KR}) {
+            Feed other = new Feed(type);
+            other.input.onMicomSpeed(100, ++other.now[0]);
+            if (other.session.getSignal("vehicle.speed").getValue() != null || other.input.isSpeedUnitAssumed())
+                throw new AssertionError(type + " assumed a unit");
+            other.session.close();
+        }
+    }
+    /** Fuel economy summed with a wrongly assumed unit starts over. */
+    private static void fuelAfterWrongUnit() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        for (int i = 0; i < 3; i++) {
+            feed.now[0] += 1000;
+            feed.input.onMicomSpeed(100, feed.now[0]);
+            feed.input.onHscanBytes(fuelFrame(50), feed.now[0]);
+        }
+        float assumed = ((Float) feed.session.getSignal("experimental.fuel_economy").getValue()).floatValue();
+        feed.input.onNModeUnits(new byte[] {1, 0, 0}, ++feed.now[0]);
+        if (feed.session.getSignal("experimental.fuel_economy").getValue() != null) throw new AssertionError("old fuel economy");
+        for (int i = 0; i < 2; i++) {
+            feed.now[0] += 1000;
+            feed.input.onMicomSpeed(100, feed.now[0]);
+            feed.input.onHscanBytes(fuelFrame(50), feed.now[0]);
+        }
+        float known = ((Float) feed.session.getSignal("experimental.fuel_economy").getValue()).floatValue();
+        if (Math.abs(known / assumed - 1.609344f) > 0.001f) throw new AssertionError("fuel economy " + assumed + " " + known);
+        feed.session.close();
+    }
     private static void unknownDriveMode() {
         Feed feed = new Feed(VehicleType.JS_KR);
         byte[] data = new byte[8]; data[5] = 0x30;
@@ -339,6 +399,8 @@ public final class TelemetryInputReplayTest {
         selectorAndGear();
         valueAfterInvalidSample();
         unitChange();
+        speedBeforeUnits();
+        fuelAfterWrongUnit();
         unknownDriveMode();
         steeringSign();
         emittedSignalsAreListed();

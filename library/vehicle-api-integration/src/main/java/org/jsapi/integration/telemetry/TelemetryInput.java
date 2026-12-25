@@ -98,19 +98,22 @@ public final class TelemetryInput {
         frame.accept(bytes, 0, bytes.length, at);
     }
     public synchronized void onMicomSpeed(int raw, long at) { if (at >= 0) { telemetry.speed(raw, at); publish(at, "micom"); if (lastFuelAt >= 0) publishFuel(at); } }
+    /** JS only: true until a units packet arrives. Speed then uses the last known unit, km/h at first. */
+    public synchronized boolean isSpeedUnitAssumed() { return telemetry.jsSpeedUnitAssumed(); }
     public synchronized void onNModeUnits(byte[] data, long at) {
         if (at < 0) return;
+        boolean assumed = telemetry.jsSpeedUnitAssumed();
         Telemetry.Sample before = telemetry.sample(7, at);
         telemetry.units(data, at);
         Telemetry.Sample speed = telemetry.sample(7, at);
         String source = type == VehicleType.PD_KR ? "hscan" : "micom";
         if (before.valid && !speed.valid) {
             unavailable("vehicle.speed", source, at, "UNITS_INVALID");
-        } else if (speed.valid && (!before.valid || before.value != speed.value)) {
-            // The unit changed under a speed that is still current: same receipt, new km/h value.
+        } else if (speed.valid && (assumed || !before.valid || before.value != speed.value)) {
+            // The unit changed or was confirmed under a speed that is still current: same receipt, new reading.
             signal("vehicle.speed", Float.valueOf(speed.value), Telemetry.UNITS[7], source, at - speed.ageMs);
         }
-        if (lastFuelAt >= 0 && before.valid != speed.valid) publishFuel(at);
+        if (lastFuelAt >= 0 && (before.valid != speed.valid || assumed)) publishFuel(at);
         publish(at, "nmode");
     }
     public synchronized void onNModeRpm(byte[] data, long at) { if (at >= 0) { telemetry.rpm(data, at); telemetry.calculateObserved(at); publish(at, "nmode"); } }

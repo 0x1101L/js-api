@@ -71,7 +71,7 @@ public static VehicleSession open(Context context, VehicleType type,
 | `getSourceId()` | 선택된 표본의 출처. 아직 표본이 없으면 `session`이 반환될 수 있다. |
 | `getReceivedAtMillis()` | 기기 부팅 이후 흐른 밀리초 기준의 수신 시각. 표본이 없는 응답에는 0이 들어갈 수 있다. |
 | `getState()` / `isAvailable()` | `SignalState` 또는 `AVAILABLE` 여부 |
-| `getErrorCode()` / `getDetail()` | 제공 가능한 오류 코드와 보조 설명. 없으면 `null`이다. |
+| `getErrorCode()` / `getDetail()` | 제공 가능한 오류 코드와 보조 설명. 없으면 `null`이다. `AVAILABLE`인 JS 속도의 `getDetail()`은 [가정한 단위](#프로필별-신호-목록)를 알릴 수 있다. |
 | `getRawValue()` | 해당 표본에 포함된 선택적 원시 스칼라. 프레임 바이트는 원시 스냅샷 API로 조회한다. |
 
 | 상태 | 해석 |
@@ -140,7 +140,8 @@ public static VehicleSession open(Context context, VehicleType type,
 | `cluster.range` | km | HSCAN | — | — |
 
 - 두 경로가 적힌 신호는 유효한 HSCAN 값을 먼저 쓴다.
-- JS·JSN의 `vehicle.speed`는 MICOM 정수에 N모드의 속도 단위 정보를 적용한 값이다. 단위 정보를 받기 전에는 유효한 값이 없다.
+- JS·JSN의 `vehicle.speed`는 MICOM 정수에 N모드의 속도 단위 정보를 적용한 값이다. JSN은 단위 정보를 받기 전에는 유효한 값이 없다.
+- JS는 단위 정보를 받기 전에도 속도를 제공한다. 차량이 이 정보를 외기온이나 단위가 바뀔 때만 보내기 때문이다. 같은 세션에서 마지막으로 받은 단위를 쓰고, 받은 적이 없으면 km/h로 본다. 이때 상태는 `AVAILABLE`이고 `getDetail()`은 `JsApi.DETAIL_UNIT_ASSUMED`(`"UNIT_ASSUMED"`)다. 실제 단위가 오면 유효한 현재 속도를 수신 시각은 그대로 두고 그 단위로 다시 계산하며 `getDetail()`은 `null`이 된다. 형식이 잘못된 단위 정보를 받으면 가정하지 않고 다음 정상 정보까지 속도를 비운다. 점화가 바뀌면 다시 가정한 단위로 시작한다. 마지막 단위는 세션을 닫으면 사라진다. 호스트 시험과 2026-12-25 실차 기록 재생으로 확인했고, 고친 라이브러리의 실차 실행은 미확인이다.
 - `chassis.{tcs,esc,abs}_state`는 JSN, `chassis.tcs_enabled`·`esc_enabled`·`abs_warning`은 JS·PD 후보다. 이름이 비슷하지만 서로 대신하지 않는다.
 - `chassis.steering_angle`은 화면에 표시하는 방향의 값이다. 차량이 보낸 원시 부호를 뒤집은 결과이므로 앱에서 다시 뒤집지 않는다. 0은 부호 없는 0이다. 좌우 대응은 Dashboard가 운전자 보고에 맞춰 정한 규칙이며 차종별 실차 대조는 하지 않았다.
 - `engine.power`, `engine.torque`, `engine.boost`, 기어 조합, 시험 연비처럼 여러 입력을 합친 값의 수신 시각은 가장 오래된 입력의 시각이다. 만료도 그 시각부터 센다. 직전에 거부된 입력보다 앞선 시각이 올 수 있다.
@@ -170,7 +171,7 @@ JS 프로필은 위 목록에 더해 다음 신호를 지원 후보로 선언한
 
 | 신호 ID | 단위 | 설명 |
 |---|---|---|
-| `experimental.fuel_economy` | km/L | JS 시험 연비. 계기판 연비와 다른 후보 계산이며 입력 시각 기준 2초 만료. 이름과 값의 의미는 실험 단계 |
+| `experimental.fuel_economy` | km/L | JS 시험 연비. 계기판 연비와 다른 후보 계산이며 입력 시각 기준 2초 만료. 가정한 단위의 속도도 계산에 쓰고, 실제 단위가 다르면 누적을 새로 시작한다. 이름과 값의 의미는 실험 단계 |
 | `transmission.type` | 없음 | 변속기 종류. 값은 `DCT`, `MANUAL`, `UNKNOWN` 문자열이다. `Settings`의 명시 값이 우선이고 `AUTO`이면 관찰로 DCT만 추정하며, 추정하지 못하면 `UNKNOWN`이다(자동 추정은 `MANUAL`을 내지 않는다) |
 | `transmission.dct_temperature.odd`, `.even` | °C | DCT 클러치 온도. `Settings.withDctTemperatureEnabled(true)`이고 변속기 종류가 DCT일 때만 요청을 보낸다. 만료 5초 |
 

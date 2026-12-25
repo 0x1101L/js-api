@@ -60,6 +60,12 @@ public final class JsApi {
         return lifecycle.startTrace(directory, headerFields, config);
     }
 
+    /**
+     * {@link SignalReading#getDetail()} of a JS {@code vehicle.speed} whose unit the vehicle has not sent yet.
+     * The value uses the last unit of this session, km/h at first.
+     */
+    public static final String DETAIL_UNIT_ASSUMED = "UNIT_ASSUMED";
+
     /** Null means the basic profile checks pass, not that the firmware or transport is verified. */
     public static String eligibilityReason(int sdk, String product, VehicleType type) {
         if (type == null) return "Vehicle profile was not selected";
@@ -160,7 +166,11 @@ public final class JsApi {
             decoder = eligible ? new TelemetryInput(type, new TelemetryInput.StateSink() {
                 public void onSignal(String id, Object value, String unit, String source, long time) {
                     if (Thread.holdsLock(inputLock)) capture.onSignal(id, value, unit, source, time);
-                    if (!session.isClosed()) try { session.acceptSignal(SignalReading.available(id, value, null, unit, source, time), true); } catch (IllegalStateException ignored) { }
+                    // The decoder calls this from inside its own locked input method.
+                    String detail = "vehicle.speed".equals(id) && ReaderLifecycle.this.decoder.isSpeedUnitAssumed()
+                            ? DETAIL_UNIT_ASSUMED : null;
+                    if (!session.isClosed()) try { session.acceptSignal(SignalReading.state(id, value, null, unit, source, time,
+                            SignalState.AVAILABLE, null, detail), true); } catch (IllegalStateException ignored) { }
                 }
                 public void onUnavailable(String id, String source, long time) {
                     if (Thread.holdsLock(inputLock)) capture.onUnavailable(id, source, time);
