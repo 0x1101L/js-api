@@ -188,6 +188,10 @@ JS 프로필은 위 목록에 더해 다음 신호를 지원 후보로 선언한
 | `driver.brake_pedal` | `Boolean` | `0x1b` TCS13 | 브레이크 밟음. 브레이크 압력 1 bar 초과와 표본의 99% 이상 일치했다 |
 | `vehicle.odometer` | `Float` · km | `0x03` CLU12 | 누적거리, 0.1 km 단위. 늘어난 거리는 계기판 속도를 적분한 거리보다 3~7% 작았다. 계기판 숫자와 직접 비교하지는 않았다 |
 | `chassis.yaw_rate` | `Float` · °/s | `0x13` ESP12 | 차체가 도는 속도. 부호는 `chassis.steering_angle`과 같아 왼쪽이 음수, 오른쪽이 양수다(차량 원본은 반대). 서 있을 때도 약 +0.5가 나오며 보정하지 않는다 |
+| `experimental.battery_current` | `Float` · A | `0x00` BAT11 | **시험값.** 배터리 전류. 양수가 충전이다. 시동을 걸 때는 -100 A에서 멈춰 실제 값이 더 클 수 있다 |
+| `experimental.battery_temperature` | `Float` · °C | `0x00` BAT11 | **시험값.** 배터리 센서 온도. 기록에서는 15.5~16.5°C였고 다른 온도와 비교하지 못했다 |
+
+JS의 `electrical.battery_soc`도 **시험값**이다. 이 차는 `0x00`의 마지막 두 바이트를 모두 `FF`(정보 없음)로 보내는데, 예전에는 그 안의 비트를 센서 오류로 읽어 충전율을 버렸다. 이제 둘 다 `FF`인 경우만 오류로 보지 않는다. 기록에서는 주행하는 동안 44%에서 55%까지 올랐고, 전류를 적분한 충전량과 방향이 맞았다. 계측기로 비교한 값은 아니다. 세 신호 모두 `getDetail()`이 `JsApi.DETAIL_EXPERIMENTAL`(`"EXPERIMENTAL"`)이다.
 
 DCT 온도 요청은 기본 꺼짐이다. 끄거나 조건이 깨지면 중지하고 리스너를 해제한다. 시프트 가이드는 API 신호가 아니라 앱이 `engine.rpm`, `vehicle.speed`, `transmission.gear`와 수신 시각으로 계산한다.
 

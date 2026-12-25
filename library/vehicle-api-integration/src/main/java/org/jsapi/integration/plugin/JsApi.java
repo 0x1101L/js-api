@@ -65,6 +65,14 @@ public final class JsApi {
      * The value uses the last unit of this session, km/h at first.
      */
     public static final String DETAIL_UNIT_ASSUMED = "UNIT_ASSUMED";
+    /**
+     * {@link SignalReading#getDetail()} of the JS battery charge, current and temperature: the layout fits the
+     * recorded drive, but no reading was compared with an instrument.
+     */
+    public static final String DETAIL_EXPERIMENTAL = "EXPERIMENTAL";
+    private static boolean experimental(VehicleType type, String id) {
+        return type == VehicleType.JS_KR && (id.equals("electrical.battery_soc") || id.startsWith("experimental.battery_"));
+    }
 
     /** Null means the basic profile checks pass, not that the firmware or transport is verified. */
     public static String eligibilityReason(int sdk, String product, VehicleType type) {
@@ -169,7 +177,8 @@ public final class JsApi {
                     // The decoder calls this from inside its own locked input method.
                     String detail = "vehicle.speed".equals(id) && !TelemetryInput.CLUSTER_SPEED.equals(source)
                             && ReaderLifecycle.this.decoder.isSpeedUnitAssumed()
-                            ? DETAIL_UNIT_ASSUMED : null;
+                            ? DETAIL_UNIT_ASSUMED
+                            : experimental(ReaderLifecycle.this.type, id) ? DETAIL_EXPERIMENTAL : null;
                     if (!session.isClosed()) try { session.acceptSignal(SignalReading.state(id, value, null, unit, source, time,
                             SignalState.AVAILABLE, null, detail), true); } catch (IllegalStateException ignored) { }
                 }

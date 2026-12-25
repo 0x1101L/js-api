@@ -222,6 +222,26 @@ public final class TelemetryInputReplayTest {
             other.session.close();
         }
     }
+    private static void batterySensor() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        String soc = "electrical.battery_soc", current = "experimental.battery_current", temperature = "experimental.battery_temperature";
+        // 5 A in, 60 %, 20.0 C; the health and starting-voltage bytes carry no information.
+        byte[] data = {(byte) 0xb0, (byte) 0x81, 60, 0, 0, 30, -1, -1};
+        feed.input.onHscanBytes(frame(0, data), ++feed.now[0]);
+        expect(feed, soc, 60f, "no information"); expect(feed, current, 5f, "no information"); expect(feed, temperature, 20f, "no information");
+        for (int[] flags : new int[][] {{0x80, 0}, {0, 0x80}, {0xff, 0x80}, {0x80, 0xff}, {0xff, 0}}) {
+            data[6] = (byte) flags[0]; data[7] = (byte) flags[1];
+            feed.input.onHscanBytes(frame(0, data), ++feed.now[0]);
+            for (String id : new String[] {soc, current, temperature}) expect(feed, id, null, "sensor fault " + flags[0] + " " + flags[1]);
+        }
+        data[6] = 90; data[7] = 100;
+        feed.input.onHscanBytes(frame(0, data), ++feed.now[0]);
+        expect(feed, soc, 60f, "healthy sensor"); expect(feed, current, 5f, "healthy sensor");
+        java.util.Arrays.fill(data, (byte) 255);
+        feed.input.onHscanBytes(frame(0, data), ++feed.now[0]);
+        for (String id : new String[] {soc, current, temperature}) expect(feed, id, null, "empty record");
+        feed.session.close();
+    }
     /** HSCAN stands in for the outside temperature until the first units packet, and never afterwards. */
     private static void ambientBeforeUnits() {
         Feed feed = new Feed(VehicleType.JS_KR);
@@ -538,6 +558,7 @@ public final class TelemetryInputReplayTest {
         clusterSpeedWhileMicomIsQuiet();
         ambientBeforeUnits();
         bodySignals();
+        batterySensor();
         fuelAfterWrongUnit();
         unknownDriveMode();
         steeringSign();

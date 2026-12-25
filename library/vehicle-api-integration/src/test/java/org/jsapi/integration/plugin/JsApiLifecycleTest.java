@@ -154,6 +154,11 @@ public final class JsApiLifecycleTest {
         check(rig.session.getSignal("vehicle.speed").getValue() == null, "ignition clears speed");
         rig.lifecycle.acceptMicom(44, ++rig.time.now);
         check(JsApi.DETAIL_UNIT_ASSUMED.equals(rig.session.getSignal("vehicle.speed").getDetail()), "assumed again");
+        rig.lifecycle.acceptHscan(frame(0xc7, 1, 0, 0, 8, 0xb0, 0x81, 60, 0, 0, 30, 255, 255), ++rig.time.now);
+        for (String id : new String[] {"electrical.battery_soc", "experimental.battery_current", "experimental.battery_temperature"}) {
+            SignalReading<?> battery = rig.session.getSignal(id);
+            check(battery.getValue() != null && JsApi.DETAIL_EXPERIMENTAL.equals(battery.getDetail()), id + " is marked experimental");
+        }
         rig.session.close();
     }
 
