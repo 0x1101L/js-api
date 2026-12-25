@@ -1,5 +1,6 @@
 package org.jsapi.integration.telemetry;
 
+import org.jsapi.integration.telemetry.js.JsBodySignals;
 import org.jsapi.plugin.VehicleType;
 
 /** Packet-to-signal bridge. Timestamps must be nonnegative monotonic milliseconds. */
@@ -39,7 +40,7 @@ public final class TelemetryInput {
         java.util.List<String> ids = new java.util.ArrayList<String>();
         for (int i : indexes) ids.add(IDS[i]);
         if (type != VehicleType.JSN_KR) { ids.add("transmission.selector"); ids.add("transmission.gear"); }
-        if (type == VehicleType.JS_KR) { ids.add("drive.mode"); ids.add("experimental.fuel_economy"); }
+        if (type == VehicleType.JS_KR) { ids.add("drive.mode"); ids.add("experimental.fuel_economy"); ids.addAll(java.util.Arrays.asList(JsBodySignals.IDS)); }
         return java.util.Collections.unmodifiableList(ids);
     }
     /** N-mode listener paths only, with the same caveat. Ambient temperature arrives in the units packet, which PD skips. */
@@ -66,6 +67,11 @@ public final class TelemetryInput {
     private RawSink rawSink;
     private Observer observer;
     private final Telemetry telemetry = new Telemetry();
+    private final JsBodySignals body = new JsBodySignals();
+    private final JsBodySignals.Sink bodySink = new JsBodySignals.Sink() {
+        public void signal(String id, Object value, String unit, long at) { TelemetryInput.this.signal(id, value, unit, "hscan", at); }
+        public void unavailable(String id, long at) { TelemetryInput.this.unavailable(id, "hscan", at, "INVALID_SAMPLE"); }
+    };
     private final HscanFrameDecoder frame;
     private final long[] counts = new long[IDS.length];
     private long lastHscanAt = -1;
@@ -82,6 +88,7 @@ public final class TelemetryInput {
                 else if (TelemetryInput.this.type == VehicleType.PD_KR) telemetry.hscanPd(0xc7, function, data, at);
                 else telemetry.hscanJsn(0xc7, function, data, at);
                 publish(at, "hscan");
+                if (TelemetryInput.this.type == VehicleType.JS_KR) body.receive(function, data, at, bodySink);
                 if (TelemetryInput.this.type == VehicleType.JS_KR && function == 0x22) { lastFuelAt = at; publishFuel(at); }
                 if (TelemetryInput.this.type == VehicleType.JS_KR && function == 4 && data.length == 8) {
                     Telemetry.JsDriveMode mode = telemetry.jsDriveMode(at);
@@ -140,7 +147,7 @@ public final class TelemetryInput {
         }
     }
     public synchronized void onNModeAdditional(byte[] data, long at) { if (at >= 0) { telemetry.additional(data, at); publish(at, "nmode"); } }
-    public synchronized void reset() { frame.reset(); telemetry.clear(); telemetry.rearView(rearView); java.util.Arrays.fill(counts, 0); lastHscanAt = -1; lastFuelAt = -1; }
+    public synchronized void reset() { frame.reset(); body.clear(); telemetry.clear(); telemetry.rearView(rearView); java.util.Arrays.fill(counts, 0); lastHscanAt = -1; lastFuelAt = -1; }
     public synchronized String transmissionType(int setting, long at) {
         telemetry.jsTransmissionSetting(setting);
         if (setting == 1) return "DCT";
@@ -149,6 +156,7 @@ public final class TelemetryInput {
     }
     public synchronized void disconnectHscan() {
         frame.reset();
+        body.clear();
         lastHscanAt = -1;
         lastFuelAt = -1;
         if (type == VehicleType.JS_KR) { telemetry.clearJsTirePressure(); telemetry.resetFuelTrial(); }

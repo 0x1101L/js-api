@@ -161,6 +161,67 @@ public final class TelemetryInputReplayTest {
             other.session.close();
         }
     }
+    private static void expect(Feed feed, String id, Object wanted, String step) {
+        Object value = feed.session.getSignal(id).getValue();
+        if (wanted == null ? value != null : !wanted.equals(value)) throw new AssertionError(step + ": " + id + "=" + value);
+    }
+    /** Synthetic records in the layouts of CGW1, TCS13, CLU12 and ESP12. */
+    private static void bodySignals() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        byte[] gateway = new byte[8];
+        String left = "body.turn_signal.left", right = "body.turn_signal.right", parking = "body.parking_brake";
+        gateway[7] = 0x10;
+        feed.input.onHscanBytes(frame(1, gateway), ++feed.now[0]);
+        expect(feed, left, false, "rest"); expect(feed, right, false, "rest"); expect(feed, parking, true, "parked");
+        // Flashing at 0.7 s must read as one steady signal, and stop a second after the last flash.
+        gateway[7] = 0;
+        for (int i = 0; i < 20; i++) {
+            gateway[2] = (byte) (i % 2 == 0 ? 8 : 0);
+            feed.now[0] += 350; feed.input.onHscanBytes(frame(1, gateway), feed.now[0]);
+            expect(feed, left, true, "left flash " + i); expect(feed, right, false, "left flash " + i);
+        }
+        expect(feed, parking, false, "released");
+        feed.now[0] += 649; feed.input.onHscanBytes(frame(1, gateway), feed.now[0]);
+        expect(feed, left, true, "just before the hold ends");
+        feed.now[0] += 1; feed.input.onHscanBytes(frame(1, gateway), feed.now[0]);
+        expect(feed, left, false, "hold over");
+        gateway[7] = 0x40;
+        feed.input.onHscanBytes(frame(1, gateway), ++feed.now[0]);
+        expect(feed, right, true, "right"); expect(feed, left, false, "right");
+        feed.input.disconnectHscan(); gateway[7] = 0;
+        feed.input.onHscanBytes(frame(1, gateway), ++feed.now[0]);
+        expect(feed, right, false, "a lost connection forgets the flash");
+        gateway[2] = 0x18; gateway[7] = (byte) 0xb0;
+        feed.input.onHscanBytes(frame(1, gateway), ++feed.now[0]);
+        expect(feed, left, null, "unknown code"); expect(feed, right, null, "unknown code"); expect(feed, parking, null, "unknown code");
+
+        byte[] brake = new byte[8]; brake[7] = 0x10;
+        feed.input.onHscanBytes(frame(0x1b, brake), ++feed.now[0]); expect(feed, "driver.brake_pedal", true, "pressed");
+        brake[7] = (byte) 0xef;
+        feed.input.onHscanBytes(frame(0x1b, brake), ++feed.now[0]); expect(feed, "driver.brake_pedal", false, "released");
+
+        feed.input.onHscanBytes(frame(3, new byte[] {0x40, (byte) 0xe2, 1, (byte) 0xff}), ++feed.now[0]);
+        expect(feed, "vehicle.odometer", 12345.6f, "odometer");
+        feed.input.onHscanBytes(frame(3, new byte[] {-1, -1, -1, 0}), ++feed.now[0]); expect(feed, "vehicle.odometer", null, "no odometer");
+
+        byte[] motion = new byte[8];
+        int[] raws = {4095, 5095, 3095}; float[] shown = {0, -10, 10};
+        for (int i = 0; i < raws.length; i++) {
+            motion[5] = (byte) raws[i]; motion[6] = (byte) (raws[i] >> 8);
+            feed.input.onHscanBytes(frame(0x13, motion), ++feed.now[0]); expect(feed, "chassis.yaw_rate", shown[i], "yaw");
+        }
+        motion[6] |= 0x20;
+        feed.input.onHscanBytes(frame(0x13, motion), ++feed.now[0]); expect(feed, "chassis.yaw_rate", null, "yaw sensor flag");
+        feed.session.close();
+        for (VehicleType type : new VehicleType[] {VehicleType.PD_KR, VehicleType.JSN_KR}) {
+            Feed other = new Feed(type);
+            other.input.onHscanBytes(frame(3, new byte[] {1, 0, 0, 0}), ++other.now[0]);
+            other.input.onHscanBytes(frame(0x13, new byte[8]), ++other.now[0]);
+            for (String id : org.jsapi.integration.telemetry.js.JsBodySignals.IDS)
+                if (other.touched.contains(id) || TelemetryInput.hscanSignalIds(type).contains(id)) throw new AssertionError(type + " " + id);
+            other.session.close();
+        }
+    }
     /** HSCAN stands in for the outside temperature until the first units packet, and never afterwards. */
     private static void ambientBeforeUnits() {
         Feed feed = new Feed(VehicleType.JS_KR);
@@ -476,6 +537,7 @@ public final class TelemetryInputReplayTest {
         speedBeforeUnits();
         clusterSpeedWhileMicomIsQuiet();
         ambientBeforeUnits();
+        bodySignals();
         fuelAfterWrongUnit();
         unknownDriveMode();
         steeringSign();

@@ -90,9 +90,12 @@ public final class HscanFrameDecoderTest {
         js.accept(fuelTrial,0,264,7);pd.accept(fuelTrial,0,264,7);decoder.accept(fuelTrial,0,264,7);
         check(jsCount[0]==16&&pdCount[0]==14&&count[0]==before,"six-byte trial is JS only");
         js.accept(frame(0x01,new byte[8]),0,264,8);pd.accept(frame(0x01,new byte[8]),0,264,8);
-        check(jsCount[0]==17&&pdCount[0]==14,"body-light observation is JS diagnostic-only");
+        check(jsCount[0]==17&&pdCount[0]==14,"gateway switches are JS only");
+        for(int[] item:new int[][]{{0x03,4},{0x1b,8}}){byte[] f=frame(item[0],new byte[item[1]]);js.accept(f,0,264,8);pd.accept(f,0,264,8);decoder.accept(f,0,264,8);}
+        js.accept(frame(0x03,new byte[8]),0,264,8);
+        check(jsCount[0]==19&&pdCount[0]==14&&count[0]==before,"odometer and brake records are JS only");
         js.accept(frame(0x21,new byte[8]),0,264,8);
-        check(jsCount[0]==17,"old JS eight-byte candidate rejected");
+        check(jsCount[0]==19,"old JS eight-byte candidate rejected");
         System.out.println("PASS " + checks + " synthetic HSCAN decoder checks");
     }
 }

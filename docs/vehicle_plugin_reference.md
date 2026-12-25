@@ -177,6 +177,18 @@ JS 프로필은 위 목록에 더해 다음 신호를 지원 후보로 선언한
 | `transmission.type` | 없음 | 변속기 종류. 값은 `DCT`, `MANUAL`, `UNKNOWN` 문자열이다. `Settings`의 명시 값이 우선이고 `AUTO`이면 관찰로 DCT만 추정하며, 추정하지 못하면 `UNKNOWN`이다(자동 추정은 `MANUAL`을 내지 않는다) |
 | `transmission.dct_temperature.odd`, `.even` | °C | DCT 클러치 온도. `Settings.withDctTemperatureEnabled(true)`이고 변속기 종류가 DCT일 때만 요청을 보낸다. 만료 5초 |
 
+#### 2026-12-25 실차 기록으로 찾은 신호
+
+모두 HSCAN으로 이미 들어오는 레코드를 읽으며 차량에 새로 요청하지 않는다. 배치의 출처는 공개 자료 [opendbc `hyundai_can.dbc`](https://github.com/commaai/opendbc)이고, 실차 추적 기록 4개를 다시 해석해 대조했다. 고친 라이브러리의 실차 실행은 미확인이다.
+
+| 신호 ID | 타입 · 단위 | 레코드 | 설명과 대조 결과 |
+|---|---|---|---|
+| `body.turn_signal.left`, `body.turn_signal.right` | `Boolean` | `0x01` CGW1 | 방향지시등. 램프 비트는 약 0.7초 주기로 깜빡이므로 마지막으로 켜진 뒤 1초까지 `true`를 유지한다. 앱에서 깜빡임을 그리려면 직접 만든다. 저속에서 켠 방향과 이어진 핸들 방향이 같았다. 비상등은 확인하지 않았다 |
+| `body.parking_brake` | `Boolean` | `0x01` CGW1 | 주차 브레이크. `0x1b`의 `PBRAKE_ACT`와 전환 순간의 표본 1개를 빼고 모두 일치했다 |
+| `driver.brake_pedal` | `Boolean` | `0x1b` TCS13 | 브레이크 밟음. 브레이크 압력 1 bar 초과와 표본의 99% 이상 일치했다 |
+| `vehicle.odometer` | `Float` · km | `0x03` CLU12 | 누적거리, 0.1 km 단위. 늘어난 거리는 계기판 속도를 적분한 거리보다 3~7% 작았다. 계기판 숫자와 직접 비교하지는 않았다 |
+| `chassis.yaw_rate` | `Float` · °/s | `0x13` ESP12 | 차체가 도는 속도. 부호는 `chassis.steering_angle`과 같아 왼쪽이 음수, 오른쪽이 양수다(차량 원본은 반대). 서 있을 때도 약 +0.5가 나오며 보정하지 않는다 |
+
 DCT 온도 요청은 기본 꺼짐이다. 끄거나 조건이 깨지면 중지하고 리스너를 해제한다. 시프트 가이드는 API 신호가 아니라 앱이 `engine.rpm`, `vehicle.speed`, `transmission.gear`와 수신 시각으로 계산한다.
 
 ## 설정과 단위

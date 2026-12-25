@@ -19,7 +19,7 @@ Android 앱이 현대 헤드유닛의 차량 데이터를 **하나의 공통 인
 | 디버깅용 원시 데이터 | `getRawSnapshot()`이 출처·종류별 최신 원시 입력을 반환하고 `subscribeRaw()`로 원시 이벤트를 받습니다. 테스터 앱에서 스냅샷을 JSON으로 저장할 수 있습니다 |
 | Real/Fake 어댑터 | 같은 API를 호스트와 앱 개발 환경의 Fake·Replay 데이터로도 실행합니다 |
 
-플러그인 프로필에 정의된 신호: `vehicle.speed`, `vehicle.ignition`, `vehicle.display_restriction`, `vehicle.wheel_speed.{fl,fr,rl,rr}`, `vehicle.acceleration.{longitudinal,lateral}`, `engine.{rpm,throttle,torque,power,boost,oil_temperature,coolant_temperature,intake_temperature}`, `transmission.{gear,selector}`, `tire.pressure.{fl,fr,rl,rr}`, `cluster.{range,average_fuel_economy}`, `vehicle.rear_view`, `environment.ambient_temperature`, 배터리·가속 페달·조향·자세 제어 상태, JS의 `drive.mode`, 그리고 입력별 연결 상태(`*.connection`). 차종별 목록은 [API 레퍼런스](docs/vehicle_plugin_reference.md#프로필별-신호-목록)에 있습니다. 목록은 라이브러리의 후보이며 실차 수신을 뜻하지 않습니다.
+플러그인 프로필에 정의된 신호: `vehicle.speed`, `vehicle.ignition`, `vehicle.display_restriction`, `vehicle.wheel_speed.{fl,fr,rl,rr}`, `vehicle.acceleration.{longitudinal,lateral}`, `engine.{rpm,throttle,torque,power,boost,oil_temperature,coolant_temperature,intake_temperature}`, `transmission.{gear,selector}`, `tire.pressure.{fl,fr,rl,rr}`, `cluster.{range,average_fuel_economy}`, `vehicle.rear_view`, `environment.ambient_temperature`, 배터리·가속 페달·조향·자세 제어 상태, JS의 `drive.mode`와 방향지시등·주차 브레이크·브레이크 밟음·누적거리·회전 속도, 그리고 입력별 연결 상태(`*.connection`). 차종별 목록은 [API 레퍼런스](docs/vehicle_plugin_reference.md#프로필별-신호-목록)에 있습니다. 목록은 라이브러리의 후보이며 실차 수신을 뜻하지 않습니다.
 
 **아직 범위 밖:** 차량 제어 명령, 플러그인 API의 미디어(Bluetooth/AVRCP), 여러 앱이 세션 하나를 나눠 쓰는 기능. Dashboard는 이 JAR를 앱 안에 넣고 Dashboard 프로젝트의 어댑터로 연결합니다. JS DCT 온도 요청(기본 꺼짐), 변속기 종류, 시험 연비, 후방 카메라 화면 신호는 구현했으나 호스트에서만 확인했습니다.
 
