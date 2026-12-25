@@ -16,6 +16,7 @@ esac
   echo 'JDK 17 not found; set JAVA_17_HOME.' >&2
   exit 1
 }
+command -v rg >/dev/null || { echo 'ripgrep (rg) not found in PATH; cannot run the class checks.' >&2; exit 1; }
 mkdir -p "$(dirname -- "$OUT")" "$ROOT/build/tmp"
 WORK=$(mktemp -d "$ROOT/build/tmp/js-api-sdk.XXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
@@ -62,11 +63,16 @@ if [ "$FLAVOR" = all ]; then
     "$HERE/src/test/consumer/VehicleApiSdkConsumerCompile.java"
 fi
 
-if "$JDK/bin/jar" tf "$WORK/sdk.jar" | rg -q '^(com/hkmc/|android/)'; then
+"$JDK/bin/jar" tf "$WORK/sdk.jar" > "$WORK/sdk-contents.txt"
+# Only exit status 1 means "searched and found nothing"; anything higher is a failed search.
+if rg -q '^(com/hkmc/|android/)' "$WORK/sdk-contents.txt"; then
   echo 'SDK JAR contains an OEM compile-only or Android framework class definition' >&2
   exit 1
+elif [ $? -ne 1 ]; then
+  echo 'Could not search the SDK JAR for OEM classes' >&2
+  exit 1
 fi
-if [ "$FLAVOR" = all ] && ! "$JDK/bin/jar" tf "$WORK/sdk.jar" | rg -q '^org/jsapi/integration/ipc/VehicleApiClient.class$'; then
+if [ "$FLAVOR" = all ] && ! rg -q '^org/jsapi/integration/ipc/VehicleApiClient.class$' "$WORK/sdk-contents.txt"; then
   echo 'SDK JAR is missing the public VehicleApiClient contract' >&2
   exit 1
 fi

@@ -4,6 +4,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 TOOLS=${ANDROID_BUILD_TOOLS:-"$HOME/Library/Android/sdk/build-tools/35.0.0"}
 DEXDUMP=${ANDROID_DEXDUMP:-"$TOOLS/dexdump"}
+command -v rg >/dev/null || { echo 'ripgrep (rg) not found in PATH; cannot run the class checks.' >&2; exit 1; }
 mkdir -p "$ROOT/build/tmp"
 WORK=$(mktemp -d "$ROOT/build/tmp/js-api-integration-check.XXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
@@ -29,6 +30,9 @@ case "$PERMISSIONS" in
 esac
 if rg -q "^  Class descriptor  : 'Lcom/hkmc/" "$DEX"; then
   echo 'APK contains an OEM compile-only stub class definition' >&2
+  exit 1
+elif [ $? -ne 1 ]; then
+  echo 'Could not search the APK for OEM classes' >&2
   exit 1
 fi
 sh "$HERE/build-sdk.sh" "$WORK/js-api-sdk-api17.jar"

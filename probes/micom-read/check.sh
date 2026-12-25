@@ -24,6 +24,9 @@ sh "$PROJECT/probes/hscan-read/build-compile-only.sh" "$WORK/hscan-signatures.ja
 if grep -Eq '^(com/hkmc/|android/)' "$WORK/jar-contents.txt"; then
   echo 'OEM and Android classes must not be packaged in the client JAR.' >&2
   exit 1
+elif [ $? -ne 1 ]; then
+  echo 'Could not search the JAR contents.' >&2
+  exit 1
 fi
 echo 'OEM and Android classes excluded from client JAR: passed'
 
@@ -132,5 +135,6 @@ for name in fixture_libraries:
 print('API 17 DEX and temporary APK manifest checks: passed')
 PY
 else
-  echo 'Android build tools unavailable; temporary APK packaging check skipped.'
+  echo "Android build tools not found: $BUILD_TOOLS; set ANDROID_BUILD_TOOLS." >&2
+  exit 1
 fi

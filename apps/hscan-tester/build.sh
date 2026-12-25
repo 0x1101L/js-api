@@ -20,8 +20,10 @@ mkdir -p "$WORK/classes" "$WORK/stubs" "$WORK/dex" "$WORK/consumer-classes" \
   "$WORK/consumer-dex" "$WORK/consumer-compile" "$WORK/testclasses"
 mkdir -p "$WORK/assets"
 TRACE_COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
-if [ -n "$TRACE_COMMIT" ] && [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
-  TRACE_COMMIT="${TRACE_COMMIT}-dirty"
+if [ -n "$TRACE_COMMIT" ]; then
+  # A failed status must stop the build, not label changed sources as clean.
+  TRACE_STATUS=$(git -C "$ROOT" status --porcelain)
+  [ -z "$TRACE_STATUS" ] || TRACE_COMMIT="${TRACE_COMMIT}-dirty"
 fi
 printf '%s\n' "$TRACE_COMMIT" > "$WORK/assets/trace-commit.txt"
 

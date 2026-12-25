@@ -17,6 +17,9 @@ sh "$HERE/build-compile-only.sh" "$WORK/hscan-signatures.jar"
 if grep -q '^com/hkmc/' "$WORK/jar-contents.txt"; then
   echo 'OEM compile-only signatures must not be packaged in the public JAR.' >&2
   exit 1
+elif [ $? -ne 1 ]; then
+  echo 'Could not search the JAR contents.' >&2
+  exit 1
 fi
 echo 'OEM compile-only signatures excluded from public JAR: passed'
 mkdir -p "$WORK/consumer" "$WORK/host"
