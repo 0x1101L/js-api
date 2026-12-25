@@ -42,8 +42,8 @@ public final class JsApi {
 
     /**
      * Diagnostic only, not an app contract. Starts recording the raw inputs of a session opened by
-     * {@link #open} and what the decoder made of them. It sends nothing to the vehicle. The recording
-     * ends by {@link TraceRecorder#stop}, a limit, ignition off or closing the session.
+     * {@link #open}, and what the decoder made of them if the config asks for it. It sends nothing to the
+     * vehicle. The recording ends by {@link TraceRecorder#stop}, a limit, ignition off or closing the session.
      *
      * @param directory app-private directory for the trace files
      * @param headerFields app and build values; only the allow-listed keys are written
@@ -215,7 +215,7 @@ public final class JsApi {
                     if (lastRearView != null) recorder.input(now, "oem", "rear_view", int32(lastRearView.intValue()),
                             lastRearView, null, null);
                     if (dctEnabled) recorder.dctEnabled(now, true, null);
-                    if (decoder != null) decoder.setObserver(capture);
+                    if (decoder != null) decoder.setObserver(recorder.recordsResults() ? capture : null);
                     trace = recorder;
                     if (decoder != null && type == VehicleType.JS_KR) queryTransmission(selection(session.getSettings()), now);
                 }

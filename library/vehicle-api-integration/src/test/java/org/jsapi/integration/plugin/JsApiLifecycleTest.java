@@ -198,7 +198,7 @@ public final class JsApiLifecycleTest {
         TraceRecorder.Config config() {
             return new TraceRecorder.Config(new TraceRecorder.SpaceProbe() {
                 public long usableBytes(File directory) { return free; }
-            });
+            }).withResults(true);
         }
         TraceRecorder start(File directory, TraceRecorder.Config config) throws IOException {
             return JsApi.startTrace(session, directory, null, config);
@@ -300,6 +300,38 @@ public final class JsApiLifecycleTest {
                 "ctl/tick", "ctl/dct_enabled", "ctl/transmission_query", "ctl/disconnect_hscan", "ctl/reset",
                 "oem/ignition", "hscan/chunk:IGNITION_OFF"}) check(in.contains(expected), expected + " " + in);
         check(trace.records.toString().contains("transmission.dct_temperature.even"), "dct result");
+    }
+
+    /** The default trace holds inputs only, and the host computes the same results from it. */
+    private static void inputsOnlyByDefault(File root) throws IOException {
+        Rig plain = prepared();
+        drive(plain);
+        TraceReader.Trace[] traces = new TraceReader.Trace[2];
+        long[] bytes = new long[2];
+        for (int i = 0; i < 2; i++) {
+            Rig rig = prepared();
+            TraceRecorder.Config config = new TraceRecorder.Config(new TraceRecorder.SpaceProbe() {
+                public long usableBytes(File directory) { return Long.MAX_VALUE; }
+            });
+            TraceRecorder recorder = rig.start(new File(root, "scope-" + i), i == 0 ? config : config.withResults(true));
+            drive(rig);
+            recorder.stop();
+            check(plain.signals.equals(rig.signals), "tracing changed behaviour");
+            traces[i] = read(recorder.status().getFile());
+            bytes[i] = recorder.status().getBytes();
+        }
+        for (Map<String, Object> record : traces[0].records) check(!"out".equals(record.get("rec")), "result record " + record);
+        check(inputs(traces[0]).equals(inputs(traces[1])) && bytes[0] < bytes[1], "same inputs, smaller file");
+        check("inputs".equals(traces[0].header.get("capture.scope")) && "full".equals(traces[1].header.get("capture.scope")), "scope");
+        TraceReplayer.Report report = TraceReplayer.replay(traces[0]);
+        check(!report.isCompared() && !report.matches() && report.text().startsWith("NOT_COMPARED"), report.text());
+        List<Object> small = values(TraceReplayer.results(traces[0])), full = values(TraceReplayer.results(traces[1]));
+        check(small.size() > 20 && small.equals(full), "host results differ by scope");
+    }
+    private static List<Object> values(List<Map<String, Object>> results) {
+        List<Object> all = new ArrayList<Object>();
+        for (Map<String, Object> one : results) all.add(one.get("kind") + "/" + one.get("sig") + "=" + one.get("value") + "@" + one.get("t"));
+        return all;
     }
 
     private static void gatedAndSettingOff(File root) throws IOException {
@@ -598,6 +630,7 @@ public final class JsApiLifecycleTest {
     public static void main(String[] args) throws IOException {
         File root = new File(args[0]);
         recordAndReplay(root);
+        inputsOnlyByDefault(root);
         gatedAndSettingOff(root);
         limitsAndEnds(root);
         headerAndRecovery(root);

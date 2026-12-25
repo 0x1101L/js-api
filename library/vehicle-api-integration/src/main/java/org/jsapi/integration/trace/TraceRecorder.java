@@ -44,21 +44,28 @@ public final class TraceRecorder {
         private final SpaceProbe space;
         private final WallClock wall;
         private final long durationMillis, maxBytes;
+        private final boolean results;
 
         public Config(SpaceProbe space) {
             this(space, new WallClock() {
                 public long currentTimeMillis() { return System.currentTimeMillis(); }
-            }, DEFAULT_DURATION, DEFAULT_BYTES);
+            }, DEFAULT_DURATION, DEFAULT_BYTES, false);
         }
-        private Config(SpaceProbe space, WallClock wall, long durationMillis, long maxBytes) {
+        private Config(SpaceProbe space, WallClock wall, long durationMillis, long maxBytes, boolean results) {
             if (space == null || wall == null) throw new IllegalArgumentException("space probe and wall clock required");
             if (durationMillis <= 0 || durationMillis > MAX_DURATION || maxBytes <= 0 || maxBytes > MAX_BYTES)
                 throw new IllegalArgumentException("limit out of range");
-            this.space = space; this.wall = wall; this.durationMillis = durationMillis; this.maxBytes = maxBytes;
+            this.space = space; this.wall = wall; this.durationMillis = durationMillis; this.maxBytes = maxBytes; this.results = results;
         }
-        public Config withMaxDurationMillis(long value) { return new Config(space, wall, value, maxBytes); }
-        public Config withMaxBytes(long value) { return new Config(space, wall, durationMillis, value); }
-        public Config withWallClock(WallClock value) { return new Config(space, value, durationMillis, maxBytes); }
+        public Config withMaxDurationMillis(long value) { return new Config(space, wall, value, maxBytes, results); }
+        public Config withMaxBytes(long value) { return new Config(space, wall, durationMillis, value, results); }
+        public Config withWallClock(WallClock value) { return new Config(space, value, durationMillis, maxBytes, results); }
+        /**
+         * Also writes what the decoder made of every input. Off by default: {@link TraceReplayer#results}
+         * recomputes it, and on the vehicle it was 90 % of the file and more than the writer could keep up with.
+         * Turn it on only to compare the device's decoder with the host's.
+         */
+        public Config withResults(boolean value) { return new Config(space, wall, durationMillis, maxBytes, value); }
     }
 
     /** A new recording was not started; {@link #getCode} is a fixed code. */
@@ -172,7 +179,7 @@ public final class TraceRecorder {
             TraceWriter.Limits defaults = TraceWriter.Limits.defaults();
             header.put("capture.rate_limits", "hscan_bytes_per_s=" + defaults.hscanBytesPerSecond
                     + ",events_per_s=" + defaults.eventsPerSecond);
-            header.put("capture.scope", "full");
+            header.put("capture.scope", config.results ? "full" : TraceReplayer.INPUTS_ONLY);
             allowed(fields, header);
             File partial = new File(directory, PREFIX + id + PARTIAL);
             TraceRecorder recorder = new TraceRecorder(partial, new File(directory, PREFIX + id + DONE),
@@ -256,10 +263,14 @@ public final class TraceRecorder {
 
     private void finishRequest(String reason, long now) { end = reason; endAt = now; }
 
+    /** False when only inputs are written, so the decoder needs no observer. */
+    public boolean recordsResults() { return config.results; }
+
     /** An input record. {@code reason} is null for an input handed to the decoder. */
     public synchronized void input(final long t, final String path, final String id, byte[] bytes, final Object value,
-            final String reason, final List<TraceCapture.Event> events) {
+            final String reason, List<TraceCapture.Event> results) {
         if (!isActive()) return;
+        final List<TraceCapture.Event> events = config.results ? results : null;
         final byte[] copy = bytes == null ? null : bytes.clone();
         writer.offer(new TraceWriter.Group("in", path, id, copy == null ? 0 : copy.length, t,
                 events == null ? 0 : events.size()) {
