@@ -107,7 +107,7 @@ public static VehicleSession open(Context context, VehicleType type,
 
 | 신호 ID | 단위 | JS | PD | JSN |
 |---|---|---|---|---|
-| `vehicle.speed` | km/h | MICOM | HSCAN | MICOM |
+| `vehicle.speed` | km/h | MICOM · HSCAN | HSCAN | MICOM |
 | `vehicle.wheel_speed.{fl,fr,rl,rr}` | km/h | N모드 | N모드 | HSCAN · N모드 |
 | `vehicle.acceleration.lateral` | G | HSCAN · N모드 | HSCAN · N모드 | N모드 |
 | `vehicle.acceleration.longitudinal` | G | HSCAN · N모드 | HSCAN · N모드 | N모드 |
@@ -139,9 +139,10 @@ public static VehicleSession open(Context context, VehicleType type,
 | `cluster.average_fuel_economy` | km/L | HSCAN | — | — |
 | `cluster.range` | km | HSCAN | — | — |
 
-- 두 경로가 적힌 신호는 유효한 HSCAN 값을 먼저 쓴다.
+- 두 경로가 적힌 신호는 유효한 HSCAN 값을 먼저 쓴다. JS의 `vehicle.speed`는 예외로 MICOM이 우선이다.
 - JS·JSN의 `vehicle.speed`는 MICOM 정수에 N모드의 속도 단위 정보를 적용한 값이다. JSN은 단위 정보를 받기 전에는 유효한 값이 없다.
 - JS는 단위 정보를 받기 전에도 속도를 제공한다. 차량이 이 정보를 외기온이나 단위가 바뀔 때만 보내기 때문이다. 같은 세션에서 마지막으로 받은 단위를 쓰고, 받은 적이 없으면 km/h로 본다. 이때 상태는 `AVAILABLE`이고 `getDetail()`은 `JsApi.DETAIL_UNIT_ASSUMED`(`"UNIT_ASSUMED"`)다. 실제 단위가 오면 유효한 현재 속도를 수신 시각은 그대로 두고 그 단위로 다시 계산하며 `getDetail()`은 `null`이 된다. 형식이 잘못된 단위 정보를 받으면 가정하지 않고 다음 정상 정보까지 속도를 비운다. 점화가 바뀌면 다시 가정한 단위로 시작한다. 마지막 단위는 세션을 닫으면 사라진다. 호스트 시험과 2026-12-25 실차 기록 재생으로 확인했고, 고친 라이브러리의 실차 실행은 미확인이다.
+- JS의 MICOM은 속도 숫자가 바뀔 때만 알리므로 정속이나 정차에서는 2초 만료가 생긴다. MICOM이 1초 넘게 조용하면 계기판이 약 0.1초마다 내보내는 HSCAN `0x02` 레코드로 확인한다. 둘의 차이가 2 km/h 이하면 MICOM의 마지막 숫자를 그대로 유지하고, 더 크거나 정차(0)이거나 MICOM을 받은 적이 없으면 `0x02` 값(0.5 km/h 단위)을 쓴다. 이때 `getSourceId()`는 `cluster.speed`이고 `UNIT_ASSUMED`는 붙지 않는다. km/h 표시만 대조했으므로 mph 표시에서는 쓰지 않는다. 배치는 공개 자료 opendbc `hyundai_can.dbc`의 `CLU11`과 같다. 2026-12-25 실차 기록 3개에서 MICOM과의 차이는 표본의 98% 이상이 1 km/h 이하였고, 기록을 다시 해석했을 때 속도가 유효한 시간은 55%에서 100%로 늘었다(기록이 빠진 구간 제외). 고친 라이브러리의 실차 실행은 미확인이다.
 - `chassis.{tcs,esc,abs}_state`는 JSN, `chassis.tcs_enabled`·`esc_enabled`·`abs_warning`은 JS·PD 후보다. 이름이 비슷하지만 서로 대신하지 않는다.
 - `chassis.steering_angle`은 화면에 표시하는 방향의 값이다. 차량이 보낸 원시 부호를 뒤집은 결과이므로 앱에서 다시 뒤집지 않는다. 0은 부호 없는 0이다. 좌우 대응은 Dashboard가 운전자 보고에 맞춰 정한 규칙이며 차종별 실차 대조는 하지 않았다.
 - `engine.power`, `engine.torque`, `engine.boost`, 기어 조합, 시험 연비처럼 여러 입력을 합친 값의 수신 시각은 가장 오래된 입력의 시각이다. 만료도 그 시각부터 센다. 직전에 거부된 입력보다 앞선 시각이 올 수 있다.

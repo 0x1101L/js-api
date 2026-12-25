@@ -91,6 +91,27 @@ public final class Telemetry {
     /** JS only: no units packet since the last clear, so speed is scaled with an assumed unit. */
     public synchronized boolean jsSpeedUnitAssumed(){return js&&speedUnit==UNIT_NOT_RECEIVED;}
     private int speedUnit(){return jsSpeedUnitAssumed()?jsLastSpeedUnit:speedUnit;}
+    // MICOM reports the speed only when its number changes, so a steady speed or a stop looks like silence.
+    // The cluster's own CLU11 record (HSCAN 0x02) comes about ten times a second. Once MICOM has been quiet for
+    // this long, the record confirms its last number or replaces it. Below JS_FAST_STALE_MS, so nothing blinks.
+    private static final long JS_MICOM_QUIET_MS=1000;
+    private static final float JS_SPEED_AGREES=2;
+    private long jsMicomSpeedAt=-1;
+    private boolean jsMicomSpeedOk,jsSpeedFromCluster;
+    /** JS only: the current speed rests on the cluster record, not on a recent MICOM number. */
+    public synchronized boolean jsSpeedFromCluster(){return js&&jsSpeedFromCluster;}
+    private void clusterSpeed(byte[] b,long now){
+        // Only km/h has been compared with the vehicle.
+        if(b.length!=4||now<0||(b[2]&2)!=0||speedUnit()==1)return;
+        if(jsMicomSpeedAt>=0&&now-jsMicomSpeedAt<JS_MICOM_QUIET_MS)return;
+        int raw=(b[1]&255)|((b[2]&1)<<8);
+        if(raw==511)return;
+        float value=raw*0.5f;
+        // After a contradiction the old MICOM number is not used again.
+        if(Math.abs(value-rawSpeed)>JS_SPEED_AGREES)jsMicomSpeedOk=false;
+        jsSpeedFromCluster=true;
+        put(7,jsMicomSpeedOk&&raw!=0?rawSpeed:value,true,now);
+    }
     private boolean pd,js,jsn,supported;
     private final PdTelemetryDecoder pdDecoder=new PdTelemetryDecoder(new PdTelemetryDecoder.Sink(){
         public void put(int i,float v,boolean ok,long now){Telemetry.this.put(i,v,ok,now);}
@@ -211,6 +232,7 @@ public final class Telemetry {
     public synchronized String source(int i){return i<0||i>=sources.length||sources[i]==null?"unknown":sources[i];}
     public synchronized void clear() {
         speedUnit=UNIT_NOT_RECEIVED; rearView=0; rawSpeed=0;
+        jsMicomSpeedAt=-1;jsMicomSpeedOk=false;jsSpeedFromCluster=false;
         dctTemperatures=DctTemperatures.UNKNOWN;
         jsDualTemperatureObserved=false;
         clearFuelTrial();
@@ -247,6 +269,7 @@ public final class Telemetry {
     public synchronized void speed(int raw,long now) {
         writeSource="speed";
         if(!js||raw>=0&&raw<511)rawSpeed=raw;
+        jsMicomSpeedAt=now;jsMicomSpeedOk=raw>=0&&raw<511;jsSpeedFromCluster=false;
         int unit=speedUnit();
         put(7,unit==1?raw*1.609344f:raw,unit>=0 && raw>=0 && raw<511,now);
     }
@@ -264,7 +287,7 @@ public final class Telemetry {
         // JSN OEM ranges and offsets; the dashboard consistently shows Celsius.
         boolean ok=(unit==1&&raw<=100)||(unit==2&&raw<=180);
         put(AMBIENT,unit==2?(raw-40-32)*5f/9:raw-40,ok,now);
-        if(seen[7]) {
+        if(seen[7]&&!jsSpeedFromCluster) {
             // Unit events must not refresh the timestamp or reception count of old speed.
             if(!js||valid[7]){
                 valid[7]=speedUnit>=0 && rawSpeed>=0 && rawSpeed<511;
@@ -313,6 +336,7 @@ public final class Telemetry {
         if(cid!=0xc7||b==null)return;
         writeSource="hscan_js";
         pd=false;js=true;
+        if(function==2)clusterSpeed(b,now);
         if(function==0x22)fuelTrial(b,now);
         jsDecoder.receive(cid,function,b,now);
     }

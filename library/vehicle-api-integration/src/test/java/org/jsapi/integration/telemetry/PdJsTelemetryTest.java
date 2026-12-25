@@ -32,9 +32,11 @@ public final class PdJsTelemetryTest {
         js.hscanJs(0xc7,8,new byte[]{0,0,100,0,0,0,0,0},2000);
         js.hscanJs(0xc7,2,new byte[]{0,100,0,0},2000);
         js.hscanJs(0xc7,0x14,new byte[8],2000);
-        check(!js.sample(0,2000).seen&&!js.sample(7,2000).seen&&!js.sample(Telemetry.AMBIENT,2000).seen,
-            "JS keeps confirmed OEM RPM, speed and ambient sources authoritative");
+        check(!js.sample(0,2000).seen&&!js.sample(Telemetry.AMBIENT,2000).seen,
+            "JS keeps confirmed OEM RPM and ambient sources authoritative");
+        value(js,7,50,2000,"JS cluster record stands in while MICOM is silent");
         js.rpm(new byte[]{0,0,100,0,0,0,0,0},2100);js.units(new byte[]{2,80,0},2110);js.speed(50,2120);
+        js.hscanJs(0xc7,2,new byte[]{0,120,0,0},2120);
         value(js,0,25,2120,"JS OEM RPM callback retained");value(js,7,50,2120,"JS OEM speed callback retained");
         value(js,Telemetry.AMBIENT,40,2120,"JS OEM ambient callback retained");
         byte[] coolant=new byte[8];coolant[1]=(byte)176;js.hscanJs(0xc7,9,coolant,2200);

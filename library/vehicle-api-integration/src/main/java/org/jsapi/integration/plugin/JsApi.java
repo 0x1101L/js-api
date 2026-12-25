@@ -167,7 +167,8 @@ public final class JsApi {
                 public void onSignal(String id, Object value, String unit, String source, long time) {
                     if (Thread.holdsLock(inputLock)) capture.onSignal(id, value, unit, source, time);
                     // The decoder calls this from inside its own locked input method.
-                    String detail = "vehicle.speed".equals(id) && ReaderLifecycle.this.decoder.isSpeedUnitAssumed()
+                    String detail = "vehicle.speed".equals(id) && !TelemetryInput.CLUSTER_SPEED.equals(source)
+                            && ReaderLifecycle.this.decoder.isSpeedUnitAssumed()
                             ? DETAIL_UNIT_ASSUMED : null;
                     if (!session.isClosed()) try { session.acceptSignal(SignalReading.state(id, value, null, unit, source, time,
                             SignalState.AVAILABLE, null, detail), true); } catch (IllegalStateException ignored) { }

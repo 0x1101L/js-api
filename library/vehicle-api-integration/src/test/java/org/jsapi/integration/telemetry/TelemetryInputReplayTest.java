@@ -161,6 +161,53 @@ public final class TelemetryInputReplayTest {
             other.session.close();
         }
     }
+    private static byte[] clusterSpeed(int halfKmh, int unit) {
+        return frame(2, new byte[] {0, (byte) halfKmh, (byte) (0x94 | unit << 1 | halfKmh >>> 8), 0x20});
+    }
+    private static void expectSource(Feed feed, float wanted, String source, String step) {
+        SignalReading<?> speed = feed.session.getSignal("vehicle.speed");
+        if (!Float.valueOf(wanted).equals(speed.getValue()) || !source.equals(speed.getSourceId()))
+            throw new AssertionError(step + ": " + speed.getValue() + " from " + speed.getSourceId());
+    }
+    /** MICOM only speaks when the number changes; the cluster record keeps a steady speed and a stop current. */
+    private static void clusterSpeedWhileMicomIsQuiet() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        feed.input.onHscanBytes(clusterSpeed(0, 0), ++feed.now[0]);
+        expectSource(feed, 0, "cluster.speed", "standing before any MICOM speed");
+        feed.input.onMicomSpeed(64, ++feed.now[0]);
+        feed.now[0] += 500; feed.input.onHscanBytes(clusterSpeed(140, 0), feed.now[0]);
+        expectSource(feed, 64, "micom", "recent MICOM speed wins");
+        for (int i = 0; i < 50; i++) { feed.now[0] += 500; feed.input.onHscanBytes(clusterSpeed(127, 0), feed.now[0]); }
+        expectSource(feed, 64, "cluster.speed", "steady speed keeps the MICOM number");
+        feed.input.onNModeUnits(new byte[] {2, 0x2e, 0x52}, ++feed.now[0]);
+        expectSource(feed, 64, "cluster.speed", "units leave it alone");
+        feed.input.onMicomSpeed(63, ++feed.now[0]);
+        expectSource(feed, 63, "micom", "a new MICOM speed wins at once");
+        feed.now[0] += 1000; feed.input.onHscanBytes(clusterSpeed(3, 0), feed.now[0]);
+        expectSource(feed, 1.5f, "cluster.speed", "contradicted MICOM speed");
+        feed.now[0] += 100; feed.input.onHscanBytes(clusterSpeed(125, 0), feed.now[0]);
+        expectSource(feed, 62.5f, "cluster.speed", "a contradicted number does not come back");
+        feed.input.onMicomSpeed(1, ++feed.now[0]);
+        feed.now[0] += 1000; feed.input.onHscanBytes(clusterSpeed(0, 0), feed.now[0]);
+        expectSource(feed, 0, "cluster.speed", "standing still reads zero");
+        // Nothing is taken from an invalid, short or mph record.
+        feed.now[0] += 2000;
+        feed.input.onHscanBytes(clusterSpeed(511, 0), feed.now[0]);
+        feed.input.onHscanBytes(clusterSpeed(80, 1), feed.now[0]);
+        feed.input.onHscanBytes(frame(2, new byte[] {0, 80, 0, 0, 0}), feed.now[0]);
+        if (feed.session.getSignal("vehicle.speed").getState() != SignalState.STALE) throw new AssertionError("unusable record");
+        feed.input.reset();
+        feed.input.onHscanBytes(clusterSpeed(127, 0), ++feed.now[0]);
+        expectSource(feed, 63.5f, "cluster.speed", "no MICOM number survives a reset");
+        feed.session.close();
+        for (VehicleType type : new VehicleType[] {VehicleType.PD_KR, VehicleType.JSN_KR}) {
+            Feed other = new Feed(type);
+            other.input.onHscanBytes(clusterSpeed(80, 0), ++other.now[0]);
+            if ("cluster.speed".equals(other.session.getSignal("vehicle.speed").getSourceId()))
+                throw new AssertionError(type + " used the JS rule");
+            other.session.close();
+        }
+    }
     /** Fuel economy summed with a wrongly assumed unit starts over. */
     private static void fuelAfterWrongUnit() {
         Feed feed = new Feed(VehicleType.JS_KR);
@@ -400,6 +447,7 @@ public final class TelemetryInputReplayTest {
         valueAfterInvalidSample();
         unitChange();
         speedBeforeUnits();
+        clusterSpeedWhileMicomIsQuiet();
         fuelAfterWrongUnit();
         unknownDriveMode();
         steeringSign();

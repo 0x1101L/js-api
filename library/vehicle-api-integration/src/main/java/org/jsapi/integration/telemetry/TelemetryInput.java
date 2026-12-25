@@ -35,7 +35,7 @@ public final class TelemetryInput {
             ? new int[] {3,4,5,6,22,23,24,25,26,27,29}
             : type == VehicleType.PD_KR
             ? new int[] {0,1,2,7,9,10,11,12,13,14,15,16,17,18,19,20,21,25,26,27,29,30,31,32,33}
-            : new int[] {1,2,9,10,11,12,13,17,18,19,20,21,25,26,27,29,30,31,32,33,34,35};
+            : new int[] {1,2,7,9,10,11,12,13,17,18,19,20,21,25,26,27,29,30,31,32,33,34,35};
         java.util.List<String> ids = new java.util.ArrayList<String>();
         for (int i : indexes) ids.add(IDS[i]);
         if (type != VehicleType.JSN_KR) { ids.add("transmission.selector"); ids.add("transmission.gear"); }
@@ -53,6 +53,11 @@ public final class TelemetryInput {
     }
     /** Views treated as the rear camera screen. Dashboard's rule; the OEM meaning of the codes is unverified. */
     public static boolean isRearView(int view) { return view == 1 || view == 3; }
+    /**
+     * Source of a JS speed that the cluster's HSCAN record confirmed or supplied while MICOM was quiet. Not named
+     * hscan: a session prefers that source over MICOM, but here the later of the two must win.
+     */
+    public static final String CLUSTER_SPEED = "cluster.speed";
     private final VehicleType type;
     private int rearView;
     private final Sink sink;
@@ -109,7 +114,7 @@ public final class TelemetryInput {
         String source = type == VehicleType.PD_KR ? "hscan" : "micom";
         if (before.valid && !speed.valid) {
             unavailable("vehicle.speed", source, at, "UNITS_INVALID");
-        } else if (speed.valid && (assumed || !before.valid || before.value != speed.value)) {
+        } else if (speed.valid && !telemetry.jsSpeedFromCluster() && (assumed || !before.valid || before.value != speed.value)) {
             // The unit changed or was confirmed under a speed that is still current: same receipt, new reading.
             signal("vehicle.speed", Float.valueOf(speed.value), Telemetry.UNITS[7], source, at - speed.ageMs);
         }
@@ -187,7 +192,8 @@ public final class TelemetryInput {
             Telemetry.Sample sample = telemetry.sample(i, at);
             if (sample.receivedCount == counts[i]) continue;
             counts[i] = sample.receivedCount;
-            String sampleSource = i >= Telemetry.POWER && i <= Telemetry.BOOST && "nmode".equals(source) ? "derived" : source;
+            String sampleSource = i >= Telemetry.POWER && i <= Telemetry.BOOST && "nmode".equals(source) ? "derived"
+                    : i == 7 && telemetry.jsSpeedFromCluster() ? CLUSTER_SPEED : source;
             if (!sample.valid || Float.isNaN(sample.value) || Float.isInfinite(sample.value)) {
                 if (i == 8) {
                     unavailable("transmission.gear", source, at, "INVALID_SAMPLE");
