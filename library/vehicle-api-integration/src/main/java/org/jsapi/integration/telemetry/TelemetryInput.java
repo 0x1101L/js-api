@@ -35,7 +35,7 @@ public final class TelemetryInput {
             ? new int[] {3,4,5,6,22,23,24,25,26,27,29}
             : type == VehicleType.PD_KR
             ? new int[] {0,1,2,7,9,10,11,12,13,14,15,16,17,18,19,20,21,25,26,27,29,30,31,32,33}
-            : new int[] {1,2,7,9,10,11,12,13,17,18,19,20,21,25,26,27,29,30,31,32,33,34,35};
+            : new int[] {1,2,7,9,10,11,12,13,14,17,18,19,20,21,25,26,27,29,30,31,32,33,34,35};
         java.util.List<String> ids = new java.util.ArrayList<String>();
         for (int i : indexes) ids.add(IDS[i]);
         if (type != VehicleType.JSN_KR) { ids.add("transmission.selector"); ids.add("transmission.gear"); }
@@ -58,6 +58,8 @@ public final class TelemetryInput {
      * hscan: a session prefers that source over MICOM, but here the later of the two must win.
      */
     public static final String CLUSTER_SPEED = "cluster.speed";
+    /** Source of a JS outside temperature taken from HSCAN before the first units packet. */
+    public static final String CLIMATE_AMBIENT = "climate.ambient";
     private final VehicleType type;
     private int rearView;
     private final Sink sink;
@@ -108,6 +110,7 @@ public final class TelemetryInput {
     public synchronized void onNModeUnits(byte[] data, long at) {
         if (at < 0) return;
         boolean assumed = telemetry.jsSpeedUnitAssumed();
+        boolean standIn = assumed && telemetry.sample(Telemetry.AMBIENT, at).seen;
         Telemetry.Sample before = telemetry.sample(7, at);
         telemetry.units(data, at);
         Telemetry.Sample speed = telemetry.sample(7, at);
@@ -120,6 +123,8 @@ public final class TelemetryInput {
         }
         if (lastFuelAt >= 0 && (before.valid != speed.valid || assumed)) publishFuel(at);
         publish(at, "nmode");
+        // The stand-in never expires, so it must not come back after a later invalid packet.
+        if (standIn) unavailable(IDS[Telemetry.AMBIENT], CLIMATE_AMBIENT, at, "UNITS_RECEIVED");
     }
     public synchronized void onNModeRpm(byte[] data, long at) { if (at >= 0) { telemetry.rpm(data, at); telemetry.calculateObserved(at); publish(at, "nmode"); } }
     public synchronized void onNModeTemperatures(byte[] data, long at) { if (at >= 0) { telemetry.temperatures(data, at); publish(at, "nmode"); } }
@@ -193,7 +198,8 @@ public final class TelemetryInput {
             if (sample.receivedCount == counts[i]) continue;
             counts[i] = sample.receivedCount;
             String sampleSource = i >= Telemetry.POWER && i <= Telemetry.BOOST && "nmode".equals(source) ? "derived"
-                    : i == 7 && telemetry.jsSpeedFromCluster() ? CLUSTER_SPEED : source;
+                    : i == 7 && telemetry.jsSpeedFromCluster() ? CLUSTER_SPEED
+                    : i == Telemetry.AMBIENT && type == VehicleType.JS_KR && "hscan".equals(source) ? CLIMATE_AMBIENT : source;
             if (!sample.valid || Float.isNaN(sample.value) || Float.isInfinite(sample.value)) {
                 if (i == 8) {
                     unavailable("transmission.gear", source, at, "INVALID_SAMPLE");

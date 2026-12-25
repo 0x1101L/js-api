@@ -161,6 +161,28 @@ public final class TelemetryInputReplayTest {
             other.session.close();
         }
     }
+    /** HSCAN stands in for the outside temperature until the first units packet, and never afterwards. */
+    private static void ambientBeforeUnits() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        byte[] climate = new byte[8]; climate[3] = 91;
+        feed.input.onHscanBytes(frame(0x14, climate), ++feed.now[0]);
+        SignalReading<?> ambient = feed.session.getSignal("environment.ambient_temperature");
+        if (!Float.valueOf(5.5f).equals(ambient.getValue()) || !"climate.ambient".equals(ambient.getSourceId()))
+            throw new AssertionError("ambient before units " + ambient.getValue() + " " + ambient.getSourceId());
+        feed.input.onNModeUnits(new byte[] {2, 0x2e, 0x52}, ++feed.now[0]);
+        climate[3] = 100;
+        feed.input.onHscanBytes(frame(0x14, climate), ++feed.now[0]);
+        ambient = feed.session.getSignal("environment.ambient_temperature");
+        if (!Float.valueOf(6).equals(ambient.getValue()) || !"nmode".equals(ambient.getSourceId()))
+            throw new AssertionError("ambient after units " + ambient.getValue() + " " + ambient.getSourceId());
+        feed.input.onNModeUnits(new byte[] {2, (byte) 200, 0x52}, ++feed.now[0]);
+        if (feed.session.getSignal("environment.ambient_temperature").getValue() != null)
+            throw new AssertionError("the stand-in came back after an invalid units packet");
+        feed.input.reset(); climate[3] = (byte) 255;
+        feed.input.onHscanBytes(frame(0x14, climate), ++feed.now[0]);
+        if (feed.session.getSignal("environment.ambient_temperature").getValue() != null) throw new AssertionError("no sensor");
+        feed.session.close();
+    }
     private static byte[] clusterSpeed(int halfKmh, int unit) {
         return frame(2, new byte[] {0, (byte) halfKmh, (byte) (0x94 | unit << 1 | halfKmh >>> 8), 0x20});
     }
@@ -211,7 +233,7 @@ public final class TelemetryInputReplayTest {
     /** Fuel economy summed with a wrongly assumed unit starts over. */
     private static void fuelAfterWrongUnit() {
         Feed feed = new Feed(VehicleType.JS_KR);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 25; i++) {
             feed.now[0] += 1000;
             feed.input.onMicomSpeed(100, feed.now[0]);
             feed.input.onHscanBytes(fuelFrame(50), feed.now[0]);
@@ -219,7 +241,7 @@ public final class TelemetryInputReplayTest {
         float assumed = ((Float) feed.session.getSignal("experimental.fuel_economy").getValue()).floatValue();
         feed.input.onNModeUnits(new byte[] {1, 0, 0}, ++feed.now[0]);
         if (feed.session.getSignal("experimental.fuel_economy").getValue() != null) throw new AssertionError("old fuel economy");
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 25; i++) {
             feed.now[0] += 1000;
             feed.input.onMicomSpeed(100, feed.now[0]);
             feed.input.onHscanBytes(fuelFrame(50), feed.now[0]);
@@ -405,9 +427,14 @@ public final class TelemetryInputReplayTest {
         fuelInput.onHscanBytes(fuelFrame(50), 1000);
         fuelInput.onMicomSpeed(0, 2000);
         fuelInput.onHscanBytes(fuelFrame(50), 2000);
-        if (!fuel.contains("0.0:km/L:2000")) throw new AssertionError("zero fuel economy: " + fuel);
-        fuelInput.onHscanBytes(fuelFrame(65535), 2100);
-        if (!fuel.contains("invalid:2100")) throw new AssertionError("invalid fuel input: " + fuel);
+        for (String entry : fuel) if (!entry.startsWith("invalid:")) throw new AssertionError("fuel economy while standing: " + fuel);
+        for (int at = 3000; at <= 28000; at += 1000) {
+            fuelInput.onMicomSpeed(100, at);
+            fuelInput.onHscanBytes(fuelFrame(50), at);
+        }
+        if (!fuel.get(fuel.size() - 1).endsWith(":km/L:28000")) throw new AssertionError("fuel economy: " + fuel);
+        fuelInput.onHscanBytes(fuelFrame(65535), 28100);
+        if (!fuel.contains("invalid:28100")) throw new AssertionError("invalid fuel input: " + fuel);
         if (TelemetryInput.hscanSignalIds(VehicleType.PD_KR).contains("experimental.fuel_economy") ||
             TelemetryInput.hscanSignalIds(VehicleType.JSN_KR).contains("experimental.fuel_economy")) throw new AssertionError("fuel profile");
         final List<String> gear = new ArrayList<String>();
@@ -448,6 +475,7 @@ public final class TelemetryInputReplayTest {
         unitChange();
         speedBeforeUnits();
         clusterSpeedWhileMicomIsQuiet();
+        ambientBeforeUnits();
         fuelAfterWrongUnit();
         unknownDriveMode();
         steeringSign();

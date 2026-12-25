@@ -79,8 +79,11 @@ public final class Telemetry {
         if(trialAt>=0){double hours=(now-trialAt)/3600000.0;trialDistanceKm+=trialSpeed*hours;trialFuelLitres+=trialFuelRate*hours;}
         trialAt=now;trialSpeed=speed.value;trialFuelRate=rate;trialBatchSamples=1;
     }
+    /** A ratio over less than this is noise: the first drive showed 1 to 8070 km/L. */
+    private static final double TRIAL_MIN_KM=0.5,TRIAL_MIN_LITRES=0.01;
     public synchronized float jsFuelTrial(long now){
-        if(!js||trialAt<0||now<trialAt||now-trialAt>=JS_FAST_STALE_MS||!sample(7,now).valid||trialFuelLitres<=0)return Float.NaN;
+        if(!js||trialAt<0||now<trialAt||now-trialAt>=JS_FAST_STALE_MS||!sample(7,now).valid
+            ||trialDistanceKm<TRIAL_MIN_KM||trialFuelLitres<TRIAL_MIN_LITRES)return Float.NaN;
         return (float)(trialDistanceKm/trialFuelLitres);
     }
     private static final int UNIT_NOT_RECEIVED=-1,UNIT_MALFORMED=-2;
@@ -337,6 +340,8 @@ public final class Telemetry {
         writeSource="hscan_js";
         pd=false;js=true;
         if(function==2)clusterSpeed(b,now);
+        // FATC11 outside temperature, only until the first units packet brings the number the car displays.
+        if(function==0x14&&b.length==8&&(b[3]&255)<255&&jsSpeedUnitAssumed())put(AMBIENT,(b[3]&255)*0.5f-40,true,now);
         if(function==0x22)fuelTrial(b,now);
         jsDecoder.receive(cid,function,b,now);
     }
