@@ -72,7 +72,7 @@ elif args[0] == 'shell':
         out = b'ok\n'
     elif command.startswith('getprop'):
         out = {'ro.build.version.release': b'4.2.2', 'ro.build.version.sdk': b'17',
-               'ro.build.product': (state / 'product').read_bytes(), 'ro.build.version.incremental': b'eng.test'}.get(command.split()[1], b'js_kr') + b'\n'
+               'ro.product.name': (state / 'product').read_bytes(), 'ro.build.product': b'JS.KOR.TEST', 'ro.build.version.incremental': b'eng.test'}[command.split()[1]] + b'\n'
     elif command.startswith('pm path'):
         package = command.split()[2]
         out = b'package:/data/app/' + package.encode() + b'/x.apk\n' if (state / (package + '.apk')).exists() else b''
@@ -124,7 +124,7 @@ class FieldSessionTest(unittest.TestCase):
         apks = []
         for role, name in (('tester', 't.apk'), ('consumer', 'c.apk'), ('dashboard', 'd.apk'), ('rollback', 'r.apk')):
             (self.kit / name).write_bytes(role.encode())
-            apks.append({'role': role, 'file': name, 'sha256': hashlib.sha256(role.encode()).hexdigest()})
+            apks.append({'role': role, 'file': name, 'versionCode': 27, 'sha256': hashlib.sha256(role.encode()).hexdigest()})
         (self.kit / 'manifest.json').write_text(json.dumps({'apks': apks}))
         field = self.device('org.jsapi.tester', 'files/field')
         self.write_field(field / 'field-5.jsonl')
@@ -255,6 +255,21 @@ class FieldSessionTest(unittest.TestCase):
                               env=dict(os.environ, FAKE_STATE=str(self.state), PYTHONDONTWRITEBYTECODE='1'), timeout=60)
         self.assertEqual(0, done.returncode, done.stdout)
         self.assertIn('떠나기 전에', done.stdout)
+
+    def test_newer_dashboard_in_the_car_is_kept_and_used(self):
+        manifest = json.loads((self.kit / 'manifest.json').read_text())
+        for entry in manifest['apks']:
+            entry['versionCode'] = 26 if entry['role'] in ('dashboard', 'rollback') else 27
+        (self.kit / 'manifest.json').write_text(json.dumps(manifest))
+        (self.state / 'com.veloster.dashboard.apk').write_bytes(b'v27')
+        done = self.play('run', '--short')
+        self.assertEqual(0, done.returncode, done.stdout)
+        self.assertIn('차 v27, 준비한 파일 v26', done.stdout)
+        self.assertNotIn('설치하지 못한 앱', done.stdout)
+        self.assertFalse([line for line in self.calls().splitlines() if line.startswith('install') and 'd.apk' in line])
+        self.assertIn('DASH_JSAPI', [r['step'] for r in self.records() if r['kind'] == 'step'])
+        self.assertEqual(1, self.play('rollback').returncode)
+        self.assertEqual(b'v27', (self.state / 'com.veloster.dashboard.apk').read_bytes())
 
     def test_rollback_and_check(self):
         self.assertEqual(0, self.play('check').returncode)

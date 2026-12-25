@@ -28,7 +28,8 @@ import zlib
 HERE = Path(__file__).resolve().parent
 TESTER, CONSUMER, DASHBOARD = 'org.jsapi.tester', 'org.jsapi.tester.consumer', 'com.veloster.dashboard'
 PACKAGES = {'tester': TESTER, 'consumer': CONSUMER, 'dashboard': DASHBOARD, 'rollback': DASHBOARD}
-EXPECTED = {'ro.build.version.release': '4.2.2', 'ro.build.version.sdk': '17', 'ro.build.product': 'js_kr'}
+# 실제 차의 ro.build.product에는 빌드마다 바뀌는 이름이 들어 있어 비교하지 않고 기록만 한다.
+EXPECTED = {'ro.build.version.release': '4.2.2', 'ro.build.version.sdk': '17', 'ro.product.name': 'js_kr'}
 PROPS = ('ro.build.version.release', 'ro.build.version.sdk', 'ro.build.product', 'ro.product.name',
          'ro.build.version.incremental')
 # 필요한 태그만 받는다. 전체 로그에는 다른 앱의 개인정보가 섞일 수 있다.
@@ -236,7 +237,7 @@ class Session:
         self.note('device', props=found, mismatch=sorted(wrong))
         if wrong:
             raise Stop('준비한 차와 다릅니다: %s. 설치하지 않고 멈춥니다.' % wrong)
-        say('차 확인: Android %s, %s, %s' % (found['ro.build.version.release'], found['ro.build.product'],
+        say('차 확인: Android %s, %s, %s' % (found['ro.build.version.release'], found['ro.product.name'],
                                          found['ro.build.version.incremental']))
         ok, space = self.adb.shell('df /data')
         self.note('storage', ok=ok, df=space.strip())
@@ -275,6 +276,14 @@ class Session:
             if have:
                 break
         self.note('before', role=role, version=before, sha256=have)
+        if (before or 0) > entry.get('versionCode', before or 0):
+            say('%s: 차에 더 높은 버전이 있습니다(차 v%d, 준비한 파일 v%d). 낮은 버전은 차가 거절하므로 설치하지 않습니다.'
+                % (entry['file'], before, entry['versionCode']))
+            self.note('install', role=role, result='KEPT_NEWER', version=before, offered=entry['versionCode'])
+            if role == 'rollback':
+                return False
+            say('이 앱의 단계는 차에 있는 v%d로 진행합니다.' % before)
+            return True
         if before is not None and have is None and package == DASHBOARD:
             if self.ask('기존 Dashboard를 컴퓨터에 복사하지 못했습니다. 설치하면 지금 버전으로 똑같이 되돌릴 수 없습니다. '
                         '그래도 설치할까요? (y / Enter=설치하지 않음)').lower() != 'y':
