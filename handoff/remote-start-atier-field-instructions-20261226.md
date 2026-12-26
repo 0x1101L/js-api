@@ -1,10 +1,19 @@
-# 원격시동 A등급 읽기 전용 실차 테스트 — 실행 지시 (2026-12-26)
+# 원격시동 A등급 읽기 전용 + phone-status 실차 테스트 — 실행 지시 (2026-12-26)
 
-- 대상 APK: `handoff/js-api-remote-start-atier-tester-20261226-145440.apk`
+- 대상 APK: `handoff/js-api-remote-start-atier-tester-aosp-20261226-145932.apk`
 - 패키지: `org.jsapi.tester` (versionCode 2, versionName 1.1)
-- 서명: 일반(비 AOSP 플랫폼) 서명. 이전에 설치된 적이 있는 같은 패키지명 APK(AOSP 플랫폼
-  서명본 등)가 있으면 서명이 달라 업데이트 설치가 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`로
-  거부된다.
+- 서명: **AOSP 플랫폼 시험키**(공개, `build/signing-input/platform.pk8`/`platform.x509.pem`로 서명,
+  서명자 인증서 SHA-256 `c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8`). 기존에
+  설치된 `org.jsapi.tester`(이전 `handoff/js-api-hmd5-*-aosp-*.apk` 계열)와 **같은 서명**이라
+  업데이트 설치 시 별도 uninstall 없이 `adb install -r`로 덮어쓸 수 있다.
+
+## 해석 주의 — 반드시 읽을 것
+
+이 APK는 **AOSP 플랫폼 서명**이다. 플랫폼 서명 앱은 일반 서드파티 앱보다 더 많은 시스템 권한을
+가질 수 있다. 그래서 이번 A등급 호출이 전부 `OK`로 나와도, 그것이 증명하는 것은
+**"플랫폼 서명 앱에서 해당 서비스에 접근 가능하다"**는 사실까지다. **"플랫폼 서명이 아닌 일반
+서드파티 앱도 접근 가능하다"**는 것까지는 이번 테스트로 증명되지 않는다 — 그 비교(일반 서명
+빌드와의 결과 대조)는 이번 라운드 범위 밖의 후속 옵션이다.
 
 ## 0. 선행조건
 
@@ -12,14 +21,7 @@
 - 차량은 주차 상태. 전원 상태(ACC OFF 또는 ON)를 기록해 둔다.
 - 주행 중 어떤 단계도 실행하지 않는다.
 
-## 1. 기존 설치 제거(필수, 서명 달라 충돌함)
-
-```sh
-adb uninstall org.jsapi.tester
-```
-(설치된 적이 없으면 "Failure [DELETE_FAILED_INTERNAL_ERROR]" 류 메시지가 떠도 무시하고 다음 단계로 진행)
-
-## 2. 서비스 존재 확인(읽기 전용, 앱 설치 전에 먼저)
+## 1. 서비스 존재 확인(읽기 전용, 앱 설치 전에 먼저)
 
 ```sh
 adb shell service list
@@ -27,13 +29,15 @@ adb shell service list
 `com.hkmc.micom.bcm`, `com.hkmc.micom.tmu`, `com.hkmc.micom.power` 세 서비스가 보이는지만 확인한다.
 상태 변화를 일으키지 않는 조회이다.
 
-## 3. 앱 설치
+## 2. 앱 설치
+
+같은 서명이므로 기존 설치가 있어도 그대로 덮어쓴다(기존 설치가 없으면 `-r` 없이도 된다):
 
 ```sh
-adb install handoff/js-api-remote-start-atier-tester-20261226-145440.apk
+adb install -r handoff/js-api-remote-start-atier-tester-aosp-20261226-145932.apk
 ```
 
-## 4. A등급 읽기 전용 진단 실행 (필수, 1회만)
+## 3. A등급 읽기 전용 진단 실행 (필수, 1회만)
 
 1. 앱 실행 → "원격시동 A등급 읽기 전용 확인" 화면 진입.
 2. "원격시동 A등급 읽기 진단 실행" 버튼을 **한 번만** 누른다.
@@ -50,7 +54,7 @@ adb install handoff/js-api-remote-start-atier-tester-20261226-145440.apk
 `REMOTE_EXCEPTION_DEAD_OBJECT` / `CALLBACK_TIMEOUT` / `APP_EXCEPTION` / `CALL_TIMEOUT`
 (이 앱이 쓰는 분류, A등급 동기 호출이 3초 넘으면 이 값)
 
-## 5. (선택, 사용자 승인 시만) B등급 리스너 등록/해제 1회
+## 4. (선택, 사용자 승인 시만) B등급 리스너 등록/해제 1회
 
 1. "B등급 리스너 등록/해제" 버튼을 1회만 누른다.
 2. 등록 후 약 10초 대기 — 콜백이 왔는지 여부만 확인한다(메서드 이름은 모름, 원시
@@ -58,10 +62,27 @@ adb install handoff/js-api-remote-start-atier-tester-20261226-145440.apk
 3. 화면을 강제로 나가거나 앱을 강제 종료하지 않는다 — 10초 후 앱이 자동으로 리스너를
    해제한다.
 
+## 5. phone-status 읽기 확인(읽기 전용, status-only)
+
+이번 APK에는 `dev`에 새로 합쳐진 phone-status 기능도 포함되어 있다. 같은 세션에서 아래
+읽기 항목도 함께 확인한다 — 전부 조회뿐이고 어떤 제어도 하지 않는다.
+
+1. 폰을 블루투스로 헤드유닛에 연결한 상태에서 해당 화면(연결된 폰 정보/telemetry 화면)을 연다.
+2. 다음이 정상적으로 읽히는지 확인한다:
+   - **연결된 폰**: 배터리 잔량, 신호 강도, 통신사 표시
+   - **JS 배터리(trial)**: 충전량, 전류, 온도
+   - **HSCAN 기반**: 스위치 상태, 주행거리(오도미터), yaw rate
+3. 값이 비어 있거나(null/`--`), 명백히 틀린 값(예: 음수 배터리, 고정된 값만 나옴)이면
+   그대로 기록한다 — 이 항목은 "정상 읽힘/비어 있음/틀린 값으로 보임" 세 가지로만 분류해도 된다.
+4. 이 단계에서 폰이나 차량 설정을 바꾸지 않는다. 연결 상태를 바꿔야 하면(블루투스 페어링 등)
+   그 조작만 하고 그 외 조작은 하지 않는다.
+
 ## 6. 회신할 증거 (status-only)
 
-- 화면에 뜬 각 줄(서비스/메서드/txn/분류/값 또는 예외 클래스명) 그대로 캡처, 또는 앱의
-  "결과 JSON 저장" 버튼으로 저장한 파일.
+- A/B등급: 화면에 뜬 각 줄(서비스/메서드/txn/분류/값 또는 예외 클래스명) 그대로 캡처, 또는
+  앱의 "결과 JSON 저장" 버튼으로 저장한 파일.
+- phone-status: 위 5번 화면 캡처, 또는 각 항목이 "정상 읽힘/비어 있음/틀린 값으로 보임" 중
+  무엇인지 한 줄씩.
 - 포함하지 않는 것: VIN, GPS, 전화번호, 주소, 전체 로그 원문, 키/토큰(앱이 애초에
   기록하지 않음).
 - 함께 적을 것: 실제 테스트한 commit SHA(`git rev-parse HEAD`), 전원 상태(ACC OFF/ON),
@@ -69,7 +90,7 @@ adb install handoff/js-api-remote-start-atier-tester-20261226-145440.apk
 
 ## 7. 하지 말아야 할 동작 / 안전 경계
 
-- D등급(엔진 시동/전원/리셋 계열) 호출 없음 —애초에 이 APK 코드 어디에도 번호가 없다.
+- D등급(엔진 시동/전원/리셋 계열) 호출 없음 — 애초에 이 APK 코드 어디에도 번호가 없다.
 - 같은 세션에서 A등급/B등급 버튼을 반복 연타하지 않는다(각 1회).
 - 리스너를 등록한 채로 화면을 벗어나거나 앱을 강제 종료하지 않는다.
 - 주행 중 실행 금지.
