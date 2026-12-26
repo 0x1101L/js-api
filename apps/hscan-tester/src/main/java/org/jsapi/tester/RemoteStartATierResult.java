@@ -87,6 +87,18 @@ final class RemoteStartATierResult {
                 "callback_observed", null, null);
     }
 
+    /**
+     * A B-grade callback arrived and was matched against the fixed IBCMListener decode
+     * table (see {@link RemoteStartATierCallbackMap}): its AIDL method name is known and
+     * {@code decodedArgs} holds the decoded int/boolean status arguments (e.g.
+     * {@code [2]}). These are vehicle status codes, the same class of raw value the
+     * A-grade reads already record.
+     */
+    static RemoteStartATierResult callbackDecoded(String service, String method, int txn, String decodedArgs) {
+        return new RemoteStartATierResult(service, method, txn, Classification.OK,
+                decodedArgs, null, null);
+    }
+
     String toLine() {
         StringBuilder out = new StringBuilder();
         out.append(service).append(" | ").append(method == null ? "(service)" : method)

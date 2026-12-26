@@ -48,19 +48,31 @@ final class RemoteStartATierProbe {
     }
 
     /**
-     * A generic callback sink for B-grade listener registration. The field plan's
-     * section 1.6 only gives per-service listener counts (e.g. IBCMListener has 24
-     * methods), not a per-method transaction-code table, so this sink cannot resolve
-     * which callback method fired. It only proves that a callback transaction arrived
-     * at all, and records the raw transaction code (plus a leading int, if present).
+     * A callback sink for B-grade listener registration. When {@code decodeBcm} is set
+     * (the BCM listener), each arriving callback is matched against the fixed
+     * {@link RemoteStartATierCallbackMap} and labelled with its AIDL method name and
+     * decoded int/boolean arguments -- this is how the 9 void-returning BCM getters have
+     * their value delivered (the getter returns void; the real value arrives on the
+     * matching IBCMListener callback). For the TMU and Power listeners, which have no
+     * decode table here, it falls back to the raw transaction code plus a leading int.
+     *
+     * Decoding only parses ints already present in a callback parcel the service sent;
+     * it never issues a transaction and never rejects a callback. A parse failure or an
+     * unknown code simply degrades to the raw-code label.
      */
     static final class CallbackSink extends Binder {
         private final List<RemoteStartATierResult> received =
                 java.util.Collections.synchronizedList(new ArrayList<RemoteStartATierResult>());
         private final String serviceName;
+        private final boolean decodeBcm;
 
         CallbackSink(String serviceName) {
+            this(serviceName, false);
+        }
+
+        CallbackSink(String serviceName, boolean decodeBcm) {
             this.serviceName = serviceName;
+            this.decodeBcm = decodeBcm;
         }
 
         List<RemoteStartATierResult> drain() {
@@ -77,6 +89,45 @@ final class RemoteStartATierProbe {
                     || code == IBinder.PING_TRANSACTION) {
                 return super.onTransact(code, data, reply, flags);
             }
+            RemoteStartATierCallbackMap.Callback known =
+                    decodeBcm ? RemoteStartATierCallbackMap.bcmCallback(code) : null;
+            if (known != null) {
+                received.add(decodeKnown(code, known, data));
+            } else {
+                received.add(decodeGeneric(code, data));
+            }
+            if (reply != null) reply.writeNoException();
+            return true;
+        }
+
+        private RemoteStartATierResult decodeKnown(int code, RemoteStartATierCallbackMap.Callback cb,
+                Parcel data) {
+            StringBuilder values = new StringBuilder();
+            values.append('[');
+            try {
+                data.readString(); // listener interface token; not validated here
+                for (int i = 0; i < cb.args.length; i++) {
+                    if (i > 0) values.append(',');
+                    if (data.dataAvail() < 4) {
+                        values.append('?');
+                        continue;
+                    }
+                    int raw = data.readInt();
+                    if (cb.args[i] == RemoteStartATierCallbackMap.ArgKind.BOOL) {
+                        values.append(raw != 0 ? "true" : "false");
+                    } else {
+                        values.append(raw);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // best-effort decode only; a parse failure never rejects the callback
+            }
+            values.append(']');
+            return RemoteStartATierResult.callbackDecoded(serviceName,
+                    cb.method + "(txn=" + code + ")", code, values.toString());
+        }
+
+        private RemoteStartATierResult decodeGeneric(int code, Parcel data) {
             Integer firstInt = null;
             try {
                 data.readString(); // the proxy's interface token for the listener descriptor; not validated here
@@ -84,10 +135,8 @@ final class RemoteStartATierProbe {
             } catch (RuntimeException ignored) {
                 // best-effort decode only; a parse failure never rejects the callback
             }
-            received.add(RemoteStartATierResult.callbackReceived(serviceName,
-                    firstInt == null ? ("callback_txn_" + code) : ("callback_txn_" + code + "_first_int_" + firstInt)));
-            if (reply != null) reply.writeNoException();
-            return true;
+            return RemoteStartATierResult.callbackReceived(serviceName,
+                    firstInt == null ? ("callback_txn_" + code) : ("callback_txn_" + code + "_first_int_" + firstInt));
         }
     }
 

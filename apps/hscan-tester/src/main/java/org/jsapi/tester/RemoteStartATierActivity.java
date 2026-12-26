@@ -123,7 +123,7 @@ public final class RemoteStartATierActivity extends Activity {
         if (running) return;
         setRunning(true);
         status.setText("B등급 리스너 등록 중: 등록 후 약 10초 콜백을 기다립니다.\n"
-                + "콜백 메서드 이름은 알 수 없어 트랜잭션 번호로만 기록합니다.\n");
+                + "BCM 콜백은 메서드 이름과 값으로 해독합니다. TMU·전원 콜백은 번호로만 기록합니다.\n");
         Thread worker = new Thread(new Runnable() {
             public void run() {
                 final List<RemoteStartATierResult> results = new ArrayList<RemoteStartATierResult>();
@@ -139,12 +139,19 @@ public final class RemoteStartATierActivity extends Activity {
                     RemoteStartATierItem registerItem = find(items, service, true);
                     RemoteStartATierItem unregisterItem = find(items, service, false);
                     if (registerItem == null || unregisterItem == null) continue;
+                    boolean isBcm = service == RemoteStartATierService.BCM;
                     RemoteStartATierProbe.CallbackSink sink =
-                            new RemoteStartATierProbe.CallbackSink(service.binderName);
+                            new RemoteStartATierProbe.CallbackSink(service.binderName, isBcm);
                     RemoteStartATierResult registerResult = probe.registerListener(resolved.binder, service,
                             registerItem.txn, registerItem.methodName, sink);
                     results.add(registerResult);
                     if (registerResult.classification == RemoteStartATierResult.Classification.OK) {
+                        if (isBcm) {
+                            // Read-only: provoke the IBCMListener callbacks by calling the 9 void
+                            // BCM getters while the listener is registered, so each delivering
+                            // callback carries the value its getter could not return directly.
+                            provokeBcmVoidGetters(resolved.binder, results);
+                        }
                         try {
                             Thread.sleep(RemoteStartATierProbe.CALLBACK_WAIT_MS);
                         } catch (InterruptedException interrupted) {
@@ -174,6 +181,29 @@ public final class RemoteStartATierActivity extends Activity {
         }, "js-api-remote-start-b-tier");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    /**
+     * Calls the 9 void-returning BCM getters (read-only, already in the A-grade
+     * whitelist) one by one while the BCM listener is registered, with a short pause
+     * between each, so the matching IBCMListener callback fires and carries the status
+     * value the getter itself returns void. Each getter call is recorded too, so its
+     * {@code void} return and the decoded callback that follows can be read together.
+     */
+    private void provokeBcmVoidGetters(android.os.IBinder bcmBinder, List<RemoteStartATierResult> results) {
+        List<RemoteStartATierItem> reads = RemoteStartATierWhitelist.aGradeReads();
+        for (int i = 0; i < reads.size(); i++) {
+            RemoteStartATierItem item = reads.get(i);
+            if (item.service != RemoteStartATierService.BCM) continue;
+            if (item.returnKind != RemoteStartATierItem.ReturnKind.VOID) continue;
+            results.add(probe.probeRead(bcmBinder, item));
+            try {
+                Thread.sleep(300L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     private static RemoteStartATierItem find(List<RemoteStartATierItem> items,
