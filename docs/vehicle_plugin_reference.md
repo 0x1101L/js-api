@@ -71,7 +71,7 @@ public static VehicleSession open(Context context, VehicleType type,
 | `getSourceId()` | 선택된 표본의 출처. 아직 표본이 없으면 `session`이 반환될 수 있다. |
 | `getReceivedAtMillis()` | 기기 부팅 이후 흐른 밀리초 기준의 수신 시각. 표본이 없는 응답에는 0이 들어갈 수 있다. |
 | `getState()` / `isAvailable()` | `SignalState` 또는 `AVAILABLE` 여부 |
-| `getErrorCode()` / `getDetail()` | 제공 가능한 오류 코드와 보조 설명. 없으면 `null`이다. |
+| `getErrorCode()` / `getDetail()` | 제공 가능한 오류 코드와 보조 설명. 없으면 `null`이다. `AVAILABLE`인 JS 속도의 `getDetail()`은 [가정한 단위](#프로필별-신호-목록)를 알릴 수 있다. |
 | `getRawValue()` | 해당 표본에 포함된 선택적 원시 스칼라. 프레임 바이트는 원시 스냅샷 API로 조회한다. |
 
 | 상태 | 해석 |
@@ -96,6 +96,7 @@ public static VehicleSession open(Context context, VehicleType type,
 | `vehicle.rear_view` | `Boolean` | [후방 카메라 화면](#후방-카메라-화면) 표시 여부 |
 | `hscan.connection`, `nmode.connection`, `micom.connection`, `ignition.connection`, `pgs.connection` | `Boolean` | 해당 입력의 연결 또는 등록 성공 시 `true`. 실패 시 값은 `null`이고 `getErrorCode()`에 이유가 있다. |
 | `dct.connection` | `Boolean` | JS만. DCT 온도 요청 경로의 등록 성공 시 `true`. 등록이나 요청이 실패하면 값은 `null`이고 `getErrorCode()`에 이유가 있다. 온도 요청이 꺼져 있거나 꺼지면 `NOT_RECEIVED`다. |
+| `hfp.connection` | `Boolean` | JS만. [휴대전화 상태](#휴대전화-상태) 수신 등록 성공 시 `true`. 앱에 `BLUETOOTH` 권한이 없으면 `PERMISSION_DENIED`다. 휴대전화 연결 여부는 `phone.connected`로 확인한다. |
 
 등록에 실패한 OEM 입력(N모드, MICOM, 점화, 후방 카메라)은 2초 뒤 다시 시도하고 간격을 30초까지 두 배씩 늘린다. `ABI_UNAVAILABLE`(클래스나 메서드가 없음)은 다시 시도하지 않는다. 등록 성공은 값 수신을 뜻하지 않는다.
 
@@ -103,11 +104,11 @@ public static VehicleSession open(Context context, VehicleType type,
 
 `NORMAL` 세션의 `getSupportedSignals()`는 아래 ID를 반환한다. 표의 칸은 그 차종에서 값을 만들 수 있는 입력 경로이고, `—`는 후보가 아니라는 뜻이다. 후보 목록은 권한 승인, 연결 또는 실제 수신을 보장하지 않는다. `LIMITED` 세션은 `vehicle.display_restriction`과 `hscan.connection`만 선언한다. 현행 HMD5의 OEM 권한과 실차 수신은 미확인이다.
 
-**모든 차종 공통** `vehicle.ignition`, `vehicle.rear_view`, `vehicle.display_restriction`, `hscan.connection`, `nmode.connection`, `ignition.connection`, `pgs.connection`. JS와 JSN에는 `micom.connection`이, JS에는 `dct.connection`이 추가된다.
+**모든 차종 공통** `vehicle.ignition`, `vehicle.rear_view`, `vehicle.display_restriction`, `hscan.connection`, `nmode.connection`, `ignition.connection`, `pgs.connection`. JS와 JSN에는 `micom.connection`이, JS에는 `dct.connection`, `hfp.connection`이 추가된다.
 
 | 신호 ID | 단위 | JS | PD | JSN |
 |---|---|---|---|---|
-| `vehicle.speed` | km/h | MICOM | HSCAN | MICOM |
+| `vehicle.speed` | km/h | MICOM · HSCAN | HSCAN | MICOM |
 | `vehicle.wheel_speed.{fl,fr,rl,rr}` | km/h | N모드 | N모드 | HSCAN · N모드 |
 | `vehicle.acceleration.lateral` | G | HSCAN · N모드 | HSCAN · N모드 | N모드 |
 | `vehicle.acceleration.longitudinal` | G | HSCAN · N모드 | HSCAN · N모드 | N모드 |
@@ -133,14 +134,17 @@ public static VehicleSession open(Context context, VehicleType type,
 | `chassis.esc_enabled` | — | HSCAN | HSCAN | — |
 | `chassis.abs_warning` | — | HSCAN | HSCAN | — |
 | `tire.pressure.{fl,fr,rl,rr}` | psi | HSCAN · N모드 | HSCAN · N모드 | N모드 |
-| `environment.ambient_temperature` | °C | N모드 | HSCAN | N모드 |
+| `environment.ambient_temperature` | °C | N모드 · HSCAN | HSCAN | N모드 |
 | `electrical.battery_soc` | % | HSCAN | HSCAN | HSCAN |
 | `electrical.battery_voltage` | V | HSCAN | HSCAN | HSCAN |
 | `cluster.average_fuel_economy` | km/L | HSCAN | — | — |
 | `cluster.range` | km | HSCAN | — | — |
 
-- 두 경로가 적힌 신호는 유효한 HSCAN 값을 먼저 쓴다.
-- JS·JSN의 `vehicle.speed`는 MICOM 정수에 N모드의 속도 단위 정보를 적용한 값이다. 단위 정보를 받기 전에는 유효한 값이 없다.
+- 두 경로가 적힌 신호는 유효한 HSCAN 값을 먼저 쓴다. JS의 `vehicle.speed`는 예외로 MICOM이 우선이다.
+- JS·JSN의 `vehicle.speed`는 MICOM 정수에 N모드의 속도 단위 정보를 적용한 값이다. JSN은 단위 정보를 받기 전에는 유효한 값이 없다.
+- JS는 단위 정보를 받기 전에도 속도를 제공한다. 차량이 이 정보를 외기온이나 단위가 바뀔 때만 보내기 때문이다. 같은 세션에서 마지막으로 받은 단위를 쓰고, 받은 적이 없으면 km/h로 본다. 이때 상태는 `AVAILABLE`이고 `getDetail()`은 `JsApi.DETAIL_UNIT_ASSUMED`(`"UNIT_ASSUMED"`)다. 실제 단위가 오면 유효한 현재 속도를 수신 시각은 그대로 두고 그 단위로 다시 계산하며 `getDetail()`은 `null`이 된다. 형식이 잘못된 단위 정보를 받으면 가정하지 않고 다음 정상 정보까지 속도를 비운다. 점화가 바뀌면 다시 가정한 단위로 시작한다. 마지막 단위는 세션을 닫으면 사라진다. 호스트 시험과 2026-12-25 실차 기록 재생으로 확인했고, 고친 라이브러리의 실차 실행은 미확인이다.
+- JS의 MICOM은 속도 숫자가 바뀔 때만 알리므로 정속이나 정차에서는 2초 만료가 생긴다. MICOM이 1초 넘게 조용하면 계기판이 약 0.1초마다 내보내는 HSCAN `0x02` 레코드로 확인한다. 둘의 차이가 2 km/h 이하면 MICOM의 마지막 숫자를 그대로 유지하고, 더 크거나 정차(0)이거나 MICOM을 받은 적이 없으면 `0x02` 값(0.5 km/h 단위)을 쓴다. 이때 `getSourceId()`는 `cluster.speed`이고 `UNIT_ASSUMED`는 붙지 않는다. km/h 표시만 대조했으므로 mph 표시에서는 쓰지 않는다. 배치는 공개 자료 opendbc `hyundai_can.dbc`의 `CLU11`과 같다. 2026-12-25 실차 기록 3개에서 MICOM과의 차이는 표본의 98% 이상이 1 km/h 이하였고, 기록을 다시 해석했을 때 속도가 유효한 시간은 55%에서 100%로 늘었다(기록이 빠진 구간 제외). 고친 라이브러리의 실차 실행은 미확인이다.
+- JS의 `environment.ambient_temperature`는 점화 뒤 첫 N모드 단위 정보가 올 때까지만 HSCAN `0x14`의 외기온(0.5°C 단위, opendbc `FATC11` 배치)을 쓴다. 이때 `getSourceId()`는 `climate.ambient`다. 단위 정보가 오면 그 값으로 바뀌고 다시 돌아가지 않는다. 2026-12-25 실차 기록에서 단위 정보를 받은 7번 모두 두 값의 차이가 1°C 이하였으며, 외기온 5~6°C에서만 확인했다.
 - `chassis.{tcs,esc,abs}_state`는 JSN, `chassis.tcs_enabled`·`esc_enabled`·`abs_warning`은 JS·PD 후보다. 이름이 비슷하지만 서로 대신하지 않는다.
 - `chassis.steering_angle`은 화면에 표시하는 방향의 값이다. 차량이 보낸 원시 부호를 뒤집은 결과이므로 앱에서 다시 뒤집지 않는다. 0은 부호 없는 0이다. 좌우 대응은 Dashboard가 운전자 보고에 맞춰 정한 규칙이며 차종별 실차 대조는 하지 않았다.
 - `engine.power`, `engine.torque`, `engine.boost`, 기어 조합, 시험 연비처럼 여러 입력을 합친 값의 수신 시각은 가장 오래된 입력의 시각이다. 만료도 그 시각부터 센다. 직전에 거부된 입력보다 앞선 시각이 올 수 있다.
@@ -170,11 +174,44 @@ JS 프로필은 위 목록에 더해 다음 신호를 지원 후보로 선언한
 
 | 신호 ID | 단위 | 설명 |
 |---|---|---|
-| `experimental.fuel_economy` | km/L | JS 시험 연비. 계기판 연비와 다른 후보 계산이며 입력 시각 기준 2초 만료. 이름과 값의 의미는 실험 단계 |
+| `experimental.fuel_economy` | km/L | JS 시험 연비. 계기판 연비와 다른 후보 계산이며 입력 시각 기준 2초 만료. 누적 거리 0.5 km와 연료 0.01 L를 모두 넘기 전에는 `NOT_RECEIVED`다. 가정한 단위의 속도도 계산에 쓰고, 실제 단위가 다르면 누적을 새로 시작한다. 이름과 값의 의미는 실험 단계 |
 | `transmission.type` | 없음 | 변속기 종류. 값은 `DCT`, `MANUAL`, `UNKNOWN` 문자열이다. `Settings`의 명시 값이 우선이고 `AUTO`이면 관찰로 DCT만 추정하며, 추정하지 못하면 `UNKNOWN`이다(자동 추정은 `MANUAL`을 내지 않는다) |
 | `transmission.dct_temperature.odd`, `.even` | °C | DCT 클러치 온도. `Settings.withDctTemperatureEnabled(true)`이고 변속기 종류가 DCT일 때만 요청을 보낸다. 만료 5초 |
 
+#### 2026-12-25 실차 기록으로 찾은 신호
+
+모두 HSCAN으로 이미 들어오는 레코드를 읽으며 차량에 새로 요청하지 않는다. 배치의 출처는 공개 자료 [opendbc `hyundai_can.dbc`](https://github.com/commaai/opendbc)이고, 실차 추적 기록 4개를 다시 해석해 대조했다. 고친 라이브러리의 실차 실행은 미확인이다.
+
+| 신호 ID | 타입 · 단위 | 레코드 | 설명과 대조 결과 |
+|---|---|---|---|
+| `body.turn_signal.left`, `body.turn_signal.right` | `Boolean` | `0x01` CGW1 | 방향지시등. 램프 비트는 약 0.7초 주기로 깜빡이므로 마지막으로 켜진 뒤 1초까지 `true`를 유지한다. 앱에서 깜빡임을 그리려면 직접 만든다. 저속에서 켠 방향과 이어진 핸들 방향이 같았다. 비상등은 확인하지 않았다 |
+| `body.parking_brake` | `Boolean` | `0x01` CGW1 | 주차 브레이크. `0x1b`의 `PBRAKE_ACT`와 전환 순간의 표본 1개를 빼고 모두 일치했다 |
+| `driver.brake_pedal` | `Boolean` | `0x1b` TCS13 | 브레이크 밟음. 브레이크 압력 1 bar 초과와 표본의 99% 이상 일치했다 |
+| `vehicle.odometer` | `Float` · km | `0x03` CLU12 | 누적거리, 0.1 km 단위. 늘어난 거리는 계기판 속도를 적분한 거리보다 3~7% 작았다. 계기판 숫자와 직접 비교하지는 않았다 |
+| `chassis.yaw_rate` | `Float` · °/s | `0x13` ESP12 | 차체가 도는 속도. 부호는 `chassis.steering_angle`과 같아 왼쪽이 음수, 오른쪽이 양수다(차량 원본은 반대). 서 있을 때도 약 +0.5가 나오며 보정하지 않는다 |
+| `experimental.battery_current` | `Float` · A | `0x00` BAT11 | **시험값.** 배터리 전류. 양수가 충전이다. 시동을 걸 때는 -100 A에서 멈춰 실제 값이 더 클 수 있다 |
+| `experimental.battery_temperature` | `Float` · °C | `0x00` BAT11 | **시험값.** 배터리 센서 온도. 기록에서는 15.5~16.5°C였고 다른 온도와 비교하지 못했다 |
+
+JS의 `electrical.battery_soc`도 **시험값**이다. 이 차는 `0x00`의 마지막 두 바이트를 모두 `FF`(정보 없음)로 보내는데, 예전에는 그 안의 비트를 센서 오류로 읽어 충전율을 버렸다. 이제 둘 다 `FF`인 경우만 오류로 보지 않는다. 기록에서는 주행하는 동안 44%에서 55%까지 올랐고, 전류를 적분한 충전량과 방향이 맞았다. 계측기로 비교한 값은 아니다. 세 신호 모두 `getDetail()`이 `JsApi.DETAIL_EXPERIMENTAL`(`"EXPERIMENTAL"`)이다.
+
 DCT 온도 요청은 기본 꺼짐이다. 끄거나 조건이 깨지면 중지하고 리스너를 해제한다. 시프트 가이드는 API 신호가 아니라 앱이 `engine.rpm`, `vehicle.speed`, `transmission.gear`와 수신 시각으로 계산한다.
+
+### 휴대전화 상태
+
+JS만 지원한다. 블루투스 핸즈프리(HFP)로 연결된 휴대전화가 차량에 알린 값을 순정 Bluetooth 앱의 방송에서 읽는다. 앱 manifest에 `android.permission.BLUETOOTH`가 필요하다. 권한이 없으면 연결 해제를 알 수 없으므로 아래 신호를 모두 제공하지 않는다.
+
+| 신호 ID | 타입 | 설명 |
+|---|---|---|
+| `phone.connected` | `Boolean` | 핸즈프리 연결 여부. 첫 응답 전에는 `NOT_RECEIVED` |
+| `phone.battery_level` | `Integer` | 배터리 0~5 단계. 퍼센트가 아니다. |
+| `phone.signal_level` | `Integer` | 이동통신 신호 0~5 단계. 통신 서비스가 없을 때도 0이다. |
+| `phone.carrier` | `String` | 통신사 이름. 휴대전화가 보내지 않으면 `NOT_RECEIVED` |
+
+- 값은 바뀔 때만 오므로 시간 만료가 없다. 점화가 바뀌어도 유지하고, 연결이 끊기거나 블루투스가 꺼지면 비운다.
+- 세션을 열 때 순정 전화 앱과 같은 조회 방송 두 개를 보내 이미 연결된 휴대전화의 현재값을 받는다. 차량 통신망으로 보내는 것은 없다.
+- 범위 밖의 값은 `NOT_RECEIVED`이며 받은 정수는 `getRawValue()`에 남는다.
+- 휴대전화 상태는 추적 파일에 기록하지 않는다.
+- 현행 HMD5 이미지의 코드와 호스트 검사로 확인했다. 실차 수신과 CarPlay·Android Auto 사용 중의 동작은 확인하지 않았다.
 
 ## 설정과 단위
 

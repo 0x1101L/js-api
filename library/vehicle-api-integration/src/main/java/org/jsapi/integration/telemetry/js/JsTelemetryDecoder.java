@@ -51,8 +51,8 @@ public final class JsTelemetryDecoder {
         }else if(function==0x0d&&b.length==8){int raw=b[4]&255;put(1,raw*0.75f-40,raw>0&&raw<255,now);
         }else if(function==0x14&&b.length==8){int raw=b[3]&255;put(AMBIENT,raw*0.5f-40,raw<255,now);
         }else if(function==0&&b.length==8){
-            int soc=b[2]&255;boolean sensorOk=(b[6]&0x80)==0&&(b[7]&0x80)==0;
-            put(BAT_SOC,soc,sensorOk&&soc<=100,now);
+            int soc=b[2]&255;
+            put(BAT_SOC,soc,JsBodySignals.batterySensorUsable(b)&&soc<=100,now);
         }else if(function==0x0a&&b.length==8){
             // PD-2 da14ad53632f216d04042645958c9cfaafed1731, EMS14: candidate pending JS comparison.
             int raw=b[3]&255;put(BAT_VOLTAGE,raw*0.1f,raw>=60&&raw<=200,now);

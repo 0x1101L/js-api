@@ -13,15 +13,21 @@ import org.jsapi.plugin.VehicleType;
 public final class TraceReplayer {
     public enum Verdict { MATCH, VALUE_DIFF, MISSING_ON_HOST, EXTRA_ON_HOST, ORDER_DIFF, EXCLUDED }
 
+    /** Header value of {@code capture.scope} for a trace without result records. */
+    static final String INPUTS_ONLY = "inputs";
     private static final int SHOWN = 20;
 
     public static final class Report {
         private final int[] counts = new int[Verdict.values().length];
         private final List<String> differences = new ArrayList<String>();
+        private final boolean compared;
+        private Report(boolean compared) { this.compared = compared; }
+        /** False for an inputs-only trace: it has no recorded results to compare with. */
+        public boolean isCompared() { return compared; }
         public int count(Verdict verdict) { return counts[verdict.ordinal()]; }
-        /** True when nothing differs; order differences are warnings only. */
+        /** True when results were compared and nothing differs; order differences are warnings only. */
         public boolean matches() {
-            return count(Verdict.VALUE_DIFF) == 0 && count(Verdict.MISSING_ON_HOST) == 0 && count(Verdict.EXTRA_ON_HOST) == 0;
+            return compared && count(Verdict.VALUE_DIFF) == 0 && count(Verdict.MISSING_ON_HOST) == 0 && count(Verdict.EXTRA_ON_HOST) == 0;
         }
         private void add(Verdict verdict, long cause, Map<String, Object> device, Map<String, Object> host) {
             counts[verdict.ordinal()]++;
@@ -33,6 +39,7 @@ public final class TraceReplayer {
         }
         public String text() {
             StringBuilder out = new StringBuilder();
+            if (!compared) out.append("NOT_COMPARED inputs-only trace\n");
             for (Verdict verdict : Verdict.values()) out.append(verdict).append('=').append(count(verdict)).append('\n');
             for (String difference : differences) out.append(difference).append('\n');
             return out.toString();
@@ -41,10 +48,30 @@ public final class TraceReplayer {
 
     private TraceReplayer() { }
 
-    public static Report replay(TraceReader.Trace trace) {
+    private static TraceDriver driver(TraceReader.Trace trace) {
         Object profile = trace.header.get("profile");
         if (!(profile instanceof String)) throw new IllegalArgumentException("trace has no profile");
-        TraceDriver driver = new TraceDriver(VehicleType.valueOf((String) profile));
+        return new TraceDriver(VehicleType.valueOf((String) profile));
+    }
+
+    /** Recomputes the result records of a trace, each with the seq of its input as {@code cause}. */
+    public static List<Map<String, Object>> results(TraceReader.Trace trace) {
+        TraceDriver driver = driver(trace);
+        List<Map<String, Object>> all = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> record : trace.records) {
+            if ("gap".equals(record.get("rec")) && "hscan".equals(record.get("path"))) driver.resetFrameAssembly();
+            if (!"in".equals(record.get("rec"))) continue;
+            for (Map<String, Object> result : driver.apply(record)) {
+                result.put("cause", record.get("seq"));
+                all.add(result);
+            }
+        }
+        return all;
+    }
+
+    public static Report replay(TraceReader.Trace trace) {
+        TraceDriver driver = driver(trace);
+        if (INPUTS_ONLY.equals(trace.header.get("capture.scope"))) return new Report(false);
         Map<Long, List<Map<String, Object>>> recorded = new HashMap<Long, List<Map<String, Object>>>();
         for (Map<String, Object> record : trace.records) if ("out".equals(record.get("rec"))) {
             Long cause = (Long) record.get("cause");
@@ -52,7 +79,7 @@ public final class TraceReplayer {
             if (list == null) recorded.put(cause, list = new ArrayList<Map<String, Object>>());
             list.add(record);
         }
-        Report report = new Report();
+        Report report = new Report(true);
         boolean hscanHole = false;
         // Per path with a hole: ids already seen again since then.
         Map<String, Set<Object>> holes = new HashMap<String, Set<Object>>();

@@ -17,6 +17,9 @@ sh "$HERE/build.sh" "$WORK/provider.jar"
 if grep -q '^android/' "$WORK/jar-contents.txt"; then
   echo 'Android classes must not be packaged in the provider JAR.' >&2
   exit 1
+elif [ $? -ne 1 ]; then
+  echo 'Could not search the JAR contents.' >&2
+  exit 1
 fi
 "$JDK_BIN/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -classpath "$WORK/provider.jar" -d "$WORK/android" \

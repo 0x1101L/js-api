@@ -27,6 +27,7 @@ import org.jsapi.integration.telemetry.DctTransport;
 import org.jsapi.integration.oem.DctBinderTransport;
 import org.jsapi.integration.oem.NModeInput;
 import org.jsapi.integration.oem.PgsInput;
+import org.jsapi.integration.oem.PhoneInput;
 import org.jsapi.integration.trace.TraceCapture;
 import org.jsapi.integration.trace.TraceRecorder;
 import org.jsapi.plugin.VehicleSession;
@@ -42,8 +43,8 @@ public final class JsApi {
 
     /**
      * Diagnostic only, not an app contract. Starts recording the raw inputs of a session opened by
-     * {@link #open} and what the decoder made of them. It sends nothing to the vehicle. The recording
-     * ends by {@link TraceRecorder#stop}, a limit, ignition off or closing the session.
+     * {@link #open}, and what the decoder made of them if the config asks for it. It sends nothing to the
+     * vehicle. The recording ends by {@link TraceRecorder#stop}, a limit, ignition off or closing the session.
      *
      * @param directory app-private directory for the trace files
      * @param headerFields app and build values; only the allow-listed keys are written
@@ -58,6 +59,20 @@ public final class JsApi {
         }
         if (lifecycle == null) throw new IllegalArgumentException("session was not opened by JsApi");
         return lifecycle.startTrace(directory, headerFields, config);
+    }
+
+    /**
+     * {@link SignalReading#getDetail()} of a JS {@code vehicle.speed} whose unit the vehicle has not sent yet.
+     * The value uses the last unit of this session, km/h at first.
+     */
+    public static final String DETAIL_UNIT_ASSUMED = "UNIT_ASSUMED";
+    /**
+     * {@link SignalReading#getDetail()} of the JS battery charge, current and temperature: the layout fits the
+     * recorded drive, but no reading was compared with an instrument.
+     */
+    public static final String DETAIL_EXPERIMENTAL = "EXPERIMENTAL";
+    private static boolean experimental(VehicleType type, String id) {
+        return type == VehicleType.JS_KR && (id.equals("electrical.battery_soc") || id.startsWith("experimental.battery_"));
     }
 
     /** Null means the basic profile checks pass, not that the firmware or transport is verified. */
@@ -94,7 +109,8 @@ public final class JsApi {
             capabilities.addAll(java.util.Arrays.asList("ignition.connection", "nmode.connection", "pgs.connection",
                     "vehicle.ignition", "vehicle.rear_view", "vehicle.speed"));
             if (type == VehicleType.JS_KR || type == VehicleType.JSN_KR) capabilities.add("micom.connection");
-            if (type == VehicleType.JS_KR) capabilities.addAll(java.util.Arrays.asList("dct.connection", "transmission.type", "transmission.dct_temperature.odd", "transmission.dct_temperature.even"));
+            if (type == VehicleType.JS_KR) capabilities.addAll(java.util.Arrays.asList("dct.connection", "transmission.type", "transmission.dct_temperature.odd", "transmission.dct_temperature.even",
+                    "hfp.connection", "phone.connected", "phone.battery_level", "phone.signal_level", "phone.carrier"));
         }
         return capabilities;
     }
@@ -115,6 +131,9 @@ public final class JsApi {
         private volatile IgnitionObserver ignition;
         private volatile NModeInput nmode;
         private volatile PgsInput pgs;
+        private volatile PhoneInput phone;
+        /** Last reported hands-free link state, or -1. Broadcast thread only. */
+        private int phoneLink = -1;
         private Looper pgsLooper;
         /** First wait before a failed OEM registration is tried again; doubles up to {@link #RETRY_MAX_MILLIS}. */
         long retryMillis = 2000L;
@@ -160,7 +179,13 @@ public final class JsApi {
             decoder = eligible ? new TelemetryInput(type, new TelemetryInput.StateSink() {
                 public void onSignal(String id, Object value, String unit, String source, long time) {
                     if (Thread.holdsLock(inputLock)) capture.onSignal(id, value, unit, source, time);
-                    if (!session.isClosed()) try { session.acceptSignal(SignalReading.available(id, value, null, unit, source, time), true); } catch (IllegalStateException ignored) { }
+                    // The decoder calls this from inside its own locked input method.
+                    String detail = "vehicle.speed".equals(id) && !TelemetryInput.CLUSTER_SPEED.equals(source)
+                            && ReaderLifecycle.this.decoder.isSpeedUnitAssumed()
+                            ? DETAIL_UNIT_ASSUMED
+                            : experimental(ReaderLifecycle.this.type, id) ? DETAIL_EXPERIMENTAL : null;
+                    if (!session.isClosed()) try { session.acceptSignal(SignalReading.state(id, value, null, unit, source, time,
+                            SignalState.AVAILABLE, null, detail), true); } catch (IllegalStateException ignored) { }
                 }
                 public void onUnavailable(String id, String source, long time) {
                     if (Thread.holdsLock(inputLock)) capture.onUnavailable(id, source, time);
@@ -205,7 +230,7 @@ public final class JsApi {
                     if (lastRearView != null) recorder.input(now, "oem", "rear_view", int32(lastRearView.intValue()),
                             lastRearView, null, null);
                     if (dctEnabled) recorder.dctEnabled(now, true, null);
-                    if (decoder != null) decoder.setObserver(capture);
+                    if (decoder != null) decoder.setObserver(recorder.recordsResults() ? capture : null);
                     trace = recorder;
                     if (decoder != null && type == VehicleType.JS_KR) queryTransmission(selection(session.getSettings()), now);
                 }
@@ -344,6 +369,7 @@ public final class JsApi {
                 startIgnition();
                 startNMode();
                 startPgs();
+                if (type == VehicleType.JS_KR) startPhone();
             }
             startRestriction();
             ticker = spawn(new Runnable() { public void run() {
@@ -537,6 +563,60 @@ public final class JsApi {
                 }
                 Looper.loop();
             } });
+        }
+        void startPhone() {
+            register("jsapi-phone-setup", "hfp.connection", new Registration() { void attempt() {
+                PhoneInput input = new PhoneInput(context, new PhoneInput.Callback() {
+                    public void onLink(int state) { acceptPhoneLink(state); }
+                    public void onBattery(int level) { acceptPhoneBattery(level); }
+                    public void onSignal(int strength, String carrier) { acceptPhoneSignal(strength, carrier); }
+                });
+                synchronized (ReaderLifecycle.this) {
+                    if (closed) { input.close(); return; }
+                    phone = input;
+                }
+                input.start();
+            } });
+        }
+        // The phone is independent of the ignition and is not written to a trace.
+        void acceptPhoneLink(int state) {
+            phoneLink = state;
+            if (state == 2) { phoneValue("phone.connected", Boolean.TRUE, Integer.valueOf(state)); return; }
+            phoneValue("phone.connected", Boolean.FALSE, Integer.valueOf(state));
+            // While connecting, the first levels may come before the connected state.
+            if (state == 1) return;
+            phoneValue("phone.battery_level", null, null);
+            phoneValue("phone.signal_level", null, null);
+            phoneValue("phone.carrier", null, null);
+        }
+        /** The Bluetooth app zeroes its levels on disconnect, so a late report must not be shown as real. */
+        private boolean phoneGone() { return phoneLink == 0 || phoneLink == 3; }
+        void acceptPhoneBattery(int level) {
+            if (!phoneGone()) phoneLevel("phone.battery_level", level);
+        }
+        void acceptPhoneSignal(int strength, String carrier) {
+            if (phoneGone()) return;
+            phoneLevel("phone.signal_level", strength);
+            String name = strength < 0 || carrier == null ? "" : carrier.trim();
+            phoneValue("phone.carrier", name.length() == 0 ? null : name, null);
+        }
+        private void phoneLevel(String id, int level) {
+            boolean valid = level >= 0 && level <= 5;
+            phoneValue(id, valid ? Integer.valueOf(level) : null, Integer.valueOf(level));
+            // A phone connected before this session sends no connection event; the Bluetooth app keeps
+            // its levels only while a phone is connected and answers -1 otherwise.
+            if (closed || session.isClosed()) return;
+            try {
+                if (session.getSignal("phone.connected").getValue() == null && (valid || level == -1))
+                    phoneValue("phone.connected", Boolean.valueOf(valid), null);
+            } catch (IllegalStateException ignored) { }
+        }
+        private void phoneValue(String id, Object value, Object raw) {
+            if (closed || session.isClosed()) return;
+            try {
+                session.acceptSignal(SignalReading.state(id, value, raw, null, "hfp", clock.now(),
+                        value == null ? SignalState.NOT_RECEIVED : SignalState.AVAILABLE, null, null), false);
+            } catch (IllegalStateException ignored) { }
         }
         /** Why the decoder is not given an input, or null. */
         private String gate() {
@@ -778,6 +858,7 @@ public final class JsApi {
             if (dct != null) dct.close();
             if (reader != null) try { reader.close(); } catch (IOException ignored) { }
             if (pgs != null) try { pgs.close(); } catch (RuntimeException ignored) { } catch (LinkageError ignored) { }
+            if (phone != null) try { phone.close(); } catch (RuntimeException ignored) { }
             if (nmode != null) try { nmode.close(); } catch (RuntimeException ignored) { } catch (LinkageError ignored) { }
             if (micom != null) try { micom.close(); } catch (MicomReadException ignored) { }
             if (ignition != null) try { ignition.close(); } catch (MicomReadException ignored) { }

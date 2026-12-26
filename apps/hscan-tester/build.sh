@@ -20,8 +20,10 @@ mkdir -p "$WORK/classes" "$WORK/stubs" "$WORK/dex" "$WORK/consumer-classes" \
   "$WORK/consumer-dex" "$WORK/consumer-compile" "$WORK/testclasses"
 mkdir -p "$WORK/assets"
 TRACE_COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
-if [ -n "$TRACE_COMMIT" ] && [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
-  TRACE_COMMIT="${TRACE_COMMIT}-dirty"
+if [ -n "$TRACE_COMMIT" ]; then
+  # A failed status must stop the build, not label changed sources as clean.
+  TRACE_STATUS=$(git -C "$ROOT" status --porcelain)
+  [ -z "$TRACE_STATUS" ] || TRACE_COMMIT="${TRACE_COMMIT}-dirty"
 fi
 printf '%s\n' "$TRACE_COMMIT" > "$WORK/assets/trace-commit.txt"
 
@@ -69,6 +71,11 @@ done
   org.jsapi.integration.trace.TraceReplayTest
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
   org.jsapi.integration.plugin.JsApiLifecycleTest "$WORK/trace-test"
+mkdir -p "$WORK/phone-test"
+find "$ROOT/library/vehicle-api-integration/src/test/fakes" -name '*.java' -print > "$WORK/phone-test.list"
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
+  -classpath "$WORK/classes" -d "$WORK/phone-test" @"$WORK/phone-test.list"
+"$JDK/bin/java" -classpath "$WORK/phone-test:$WORK/classes" org.jsapi.integration.oem.PhoneInputHostTest
 FAKES="$ROOT/probes/hscan-diagnostic-broadcast/src/test/fakes"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -classpath "$WORK/classes" -d "$WORK/testclasses" \

@@ -4,7 +4,10 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 SDK_JAR=${ANDROID_17_JAR:-"$PROJECT/../toolchains/android-sdk/platforms/android-17/android.jar"}
 JDK_BIN=${JAVA_17_HOME:-"$PROJECT/../toolchains/jdk-17.0.21+9/Contents/Home"}/bin
-test -f "$SDK_JAR" && test -x "$JDK_BIN/javac" && test -x "$JDK_BIN/java"
+if [ ! -f "$SDK_JAR" ] || [ ! -x "$JDK_BIN/javac" ] || [ ! -x "$JDK_BIN/java" ]; then
+  echo 'API 17 android.jar or JDK 17 not found; set ANDROID_17_JAR and JAVA_17_HOME.' >&2
+  exit 1
+fi
 mkdir -p "$PROJECT/build/tmp"
 WORK=$(mktemp -d "$PROJECT/build/tmp/js-api-nmode-performance.XXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM

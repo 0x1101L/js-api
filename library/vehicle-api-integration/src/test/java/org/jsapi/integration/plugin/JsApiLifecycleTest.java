@@ -132,6 +132,34 @@ public final class JsApiLifecycleTest {
         lifecycle.tickDct();
         check(fake.requests == 4 && fake.removals == 4, "closed session remains stopped");
         System.out.println("PASS JsApi lifecycle settings, session close, reverse and ignition");
+        assumedSpeedUnit();
+    }
+
+    /** An assumed unit is visible to apps in the reading's detail until the vehicle sends the unit. */
+    private static void assumedSpeedUnit() {
+        Rig rig = new Rig(VehicleType.JS_KR, true, false);
+        rig.lifecycle.acceptIgnition(true, false);
+        rig.lifecycle.acceptMicom(42, ++rig.time.now);
+        SignalReading<?> speed = rig.session.getSignal("vehicle.speed");
+        check(speed.isAvailable() && Float.valueOf(42).equals(speed.getValue()) && speed.getErrorCode() == null
+                && JsApi.DETAIL_UNIT_ASSUMED.equals(speed.getDetail()), "assumed unit detail");
+        rig.lifecycle.acceptNMode("units", new byte[] {2, 0x2e, 0x52}, ++rig.time.now);
+        SignalReading<?> known = rig.session.getSignal("vehicle.speed");
+        check(Float.valueOf(42).equals(known.getValue()) && known.getDetail() == null
+                && known.getReceivedAtMillis() == speed.getReceivedAtMillis(), "confirmed unit detail");
+        rig.lifecycle.acceptMicom(43, ++rig.time.now);
+        check(rig.session.getSignal("vehicle.speed").getDetail() == null, "known unit detail");
+        rig.lifecycle.acceptIgnition(false, false);
+        rig.lifecycle.acceptIgnition(true, false);
+        check(rig.session.getSignal("vehicle.speed").getValue() == null, "ignition clears speed");
+        rig.lifecycle.acceptMicom(44, ++rig.time.now);
+        check(JsApi.DETAIL_UNIT_ASSUMED.equals(rig.session.getSignal("vehicle.speed").getDetail()), "assumed again");
+        rig.lifecycle.acceptHscan(frame(0xc7, 1, 0, 0, 8, 0xb0, 0x81, 60, 0, 0, 30, 255, 255), ++rig.time.now);
+        for (String id : new String[] {"electrical.battery_soc", "experimental.battery_current", "experimental.battery_temperature"}) {
+            SignalReading<?> battery = rig.session.getSignal(id);
+            check(battery.getValue() != null && JsApi.DETAIL_EXPERIMENTAL.equals(battery.getDetail()), id + " is marked experimental");
+        }
+        rig.session.close();
     }
 
     // ---- Frame trace recording ----
@@ -175,7 +203,7 @@ public final class JsApiLifecycleTest {
         TraceRecorder.Config config() {
             return new TraceRecorder.Config(new TraceRecorder.SpaceProbe() {
                 public long usableBytes(File directory) { return free; }
-            });
+            }).withResults(true);
         }
         TraceRecorder start(File directory, TraceRecorder.Config config) throws IOException {
             return JsApi.startTrace(session, directory, null, config);
@@ -277,6 +305,38 @@ public final class JsApiLifecycleTest {
                 "ctl/tick", "ctl/dct_enabled", "ctl/transmission_query", "ctl/disconnect_hscan", "ctl/reset",
                 "oem/ignition", "hscan/chunk:IGNITION_OFF"}) check(in.contains(expected), expected + " " + in);
         check(trace.records.toString().contains("transmission.dct_temperature.even"), "dct result");
+    }
+
+    /** The default trace holds inputs only, and the host computes the same results from it. */
+    private static void inputsOnlyByDefault(File root) throws IOException {
+        Rig plain = prepared();
+        drive(plain);
+        TraceReader.Trace[] traces = new TraceReader.Trace[2];
+        long[] bytes = new long[2];
+        for (int i = 0; i < 2; i++) {
+            Rig rig = prepared();
+            TraceRecorder.Config config = new TraceRecorder.Config(new TraceRecorder.SpaceProbe() {
+                public long usableBytes(File directory) { return Long.MAX_VALUE; }
+            });
+            TraceRecorder recorder = rig.start(new File(root, "scope-" + i), i == 0 ? config : config.withResults(true));
+            drive(rig);
+            recorder.stop();
+            check(plain.signals.equals(rig.signals), "tracing changed behaviour");
+            traces[i] = read(recorder.status().getFile());
+            bytes[i] = recorder.status().getBytes();
+        }
+        for (Map<String, Object> record : traces[0].records) check(!"out".equals(record.get("rec")), "result record " + record);
+        check(inputs(traces[0]).equals(inputs(traces[1])) && bytes[0] < bytes[1], "same inputs, smaller file");
+        check("inputs".equals(traces[0].header.get("capture.scope")) && "full".equals(traces[1].header.get("capture.scope")), "scope");
+        TraceReplayer.Report report = TraceReplayer.replay(traces[0]);
+        check(!report.isCompared() && !report.matches() && report.text().startsWith("NOT_COMPARED"), report.text());
+        List<Object> small = values(TraceReplayer.results(traces[0])), full = values(TraceReplayer.results(traces[1]));
+        check(small.size() > 20 && small.equals(full), "host results differ by scope");
+    }
+    private static List<Object> values(List<Map<String, Object>> results) {
+        List<Object> all = new ArrayList<Object>();
+        for (Map<String, Object> one : results) all.add(one.get("kind") + "/" + one.get("sig") + "=" + one.get("value") + "@" + one.get("t"));
+        return all;
     }
 
     private static void gatedAndSettingOff(File root) throws IOException {
@@ -463,7 +523,8 @@ public final class JsApiLifecycleTest {
         session.close();
         await("other threads end", new Condition() { public boolean met() {
             return !alive("jsapi-hscan-reader") && !alive("jsapi-restriction-observer") && !alive("jsapi-pgs")
-                    && !alive("jsapi-nmode-setup") && !alive("jsapi-micom-setup") && !alive("jsapi-ignition-setup");
+                    && !alive("jsapi-nmode-setup") && !alive("jsapi-micom-setup") && !alive("jsapi-ignition-setup")
+                    && !alive("jsapi-phone-setup");
         } });
         check(!session.isTerminated() && removals[0] == 0, "terminated during a service call");
         release.countDown();
@@ -555,6 +616,58 @@ public final class JsApiLifecycleTest {
         check(NModeManager.attempts == 1, "retried after close");
         System.out.println("PASS JsApi OEM listener Looper, retry, rear view and close");
     }
+    private static boolean phone(VehicleSession session, Object connected, Object battery, Object level, Object carrier) {
+        Object[] expected = {connected, battery, level, carrier};
+        String[] ids = {"phone.connected", "phone.battery_level", "phone.signal_level", "phone.carrier"};
+        for (int i = 0; i < ids.length; i++) {
+            SignalReading<?> reading = session.getSignal(ids[i]);
+            Object value = reading.getValue();
+            if (expected[i] == null ? value != null || reading.isAvailable() : !expected[i].equals(value)) return false;
+        }
+        return true;
+    }
+
+    /** Values change only by event, survive the ignition and never outlive the hands-free link. */
+    private static void phoneStatus() {
+        Time time = new Time();
+        VehicleSession session = oemSession(time);
+        JsApi.ReaderLifecycle lifecycle = oemLifecycle(session, time);
+        check(phone(session, null, null, null, null), "phone unknown before any report");
+        // Answers to the opening queries for a phone connected earlier.
+        lifecycle.acceptPhoneBattery(4);
+        lifecycle.acceptPhoneSignal(0, " SKT ");
+        check(phone(session, true, 4, 0, "SKT"), "phone connected before the session");
+        time.now += 3600000;
+        lifecycle.acceptIgnition(true, false);
+        lifecycle.acceptIgnition(false, false);
+        check(phone(session, true, 4, 0, "SKT"), "phone kept over time and ignition");
+        lifecycle.acceptPhoneBattery(6);
+        lifecycle.acceptPhoneSignal(-1, "SKT");
+        check(phone(session, true, null, null, null), "out of range levels refused");
+        lifecycle.acceptPhoneBattery(5);
+        lifecycle.acceptPhoneSignal(5, "");
+        check(phone(session, true, 5, 5, null), "levels return, empty carrier is no value");
+        lifecycle.acceptPhoneLink(3);
+        check(phone(session, false, null, null, null), "disconnecting clears the phone");
+        lifecycle.acceptPhoneLink(0);
+        lifecycle.acceptPhoneBattery(0);
+        lifecycle.acceptPhoneSignal(0, "SKT");
+        check(phone(session, false, null, null, null), "late zero levels after disconnect ignored");
+        lifecycle.acceptPhoneLink(1);
+        lifecycle.acceptPhoneBattery(2);
+        check(phone(session, false, 2, null, null), "levels accepted while connecting");
+        lifecycle.acceptPhoneLink(2);
+        check(phone(session, true, 2, null, null), "connected keeps the first levels");
+        session.close();
+        lifecycle.acceptPhoneBattery(1);
+
+        VehicleSession none = oemSession(time);
+        oemLifecycle(none, time).acceptPhoneBattery(-1);
+        check(phone(none, false, null, null, null), "no phone at start");
+        none.close();
+        System.out.println("PASS JsApi phone status");
+    }
+
     private static boolean alive(String name) {
         for (Thread thread : Thread.getAllStackTraces().keySet()) if (name.equals(thread.getName())) return true;
         return false;
@@ -568,6 +681,7 @@ public final class JsApiLifecycleTest {
             check(ids.contains("environment.ambient_temperature"), type + " ambient");
             check(ids.contains("transmission.dct_temperature.odd") == (type == VehicleType.JS_KR), type + " DCT");
             check(ids.contains("dct.connection") == (type == VehicleType.JS_KR), type + " DCT connection");
+            check(ids.contains("phone.battery_level") == (type == VehicleType.JS_KR), type + " phone");
         }
     }
 
@@ -575,12 +689,14 @@ public final class JsApiLifecycleTest {
     public static void main(String[] args) throws IOException {
         File root = new File(args[0]);
         recordAndReplay(root);
+        inputsOnlyByDefault(root);
         gatedAndSettingOff(root);
         limitsAndEnds(root);
         headerAndRecovery(root);
         crossThreadReply(root);
         dctFailureRecorded(root);
         oemRegistration();
+        phoneStatus();
         termination();
         supportedList();
         System.out.println("PASS JsApi frame trace recording, limits, recovery and replay");

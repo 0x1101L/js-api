@@ -121,6 +121,216 @@ public final class TelemetryInputReplayTest {
             feed.session.close();
         }
     }
+    private static void expectSpeed(Feed feed, float wanted, long receivedAt, boolean assumed, String step) {
+        SignalReading<?> speed = feed.session.getSignal("vehicle.speed");
+        if (!(speed.getValue() instanceof Float) || Math.abs(((Float) speed.getValue()).floatValue() - wanted) > 0.001f
+                || speed.getReceivedAtMillis() != receivedAt || feed.input.isSpeedUnitAssumed() != assumed)
+            throw new AssertionError(step + ": " + speed.getValue() + " at " + speed.getReceivedAtMillis());
+    }
+    /** The vehicle sends the units packet only when it changes, so JS must not wait for one. */
+    private static void speedBeforeUnits() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        feed.input.onMicomSpeed(100, ++feed.now[0]);
+        long received = feed.now[0];
+        expectSpeed(feed, 100, received, true, "km/h before units");
+        feed.input.onNModeUnits(new byte[] {2, 0x2e, 0x52}, ++feed.now[0]);
+        expectSpeed(feed, 100, received, false, "units confirm km/h");
+        feed.input.reset();
+        feed.input.onMicomSpeed(100, ++feed.now[0]);
+        received = feed.now[0];
+        expectSpeed(feed, 100, received, true, "km/h after reset");
+        feed.input.onNModeUnits(new byte[] {3, 0x2e, 0x52}, ++feed.now[0]);
+        expectSpeed(feed, 160.9344f, received, false, "first units replace the assumed number");
+        feed.input.reset();
+        feed.input.onMicomSpeed(100, ++feed.now[0]);
+        expectSpeed(feed, 160.9344f, feed.now[0], true, "last unit after reset");
+        // A malformed packet means the unit may have changed, so nothing is assumed after it.
+        feed.input.onNModeUnits(new byte[] {2, 0}, ++feed.now[0]);
+        feed.input.onMicomSpeed(100, ++feed.now[0]);
+        if (feed.session.getSignal("vehicle.speed").getValue() != null || feed.input.isSpeedUnitAssumed())
+            throw new AssertionError("malformed units kept a speed");
+        feed.input.onNModeUnits(new byte[] {2, 0x2e, 0x52}, ++feed.now[0]);
+        feed.input.onMicomSpeed(511, ++feed.now[0]);
+        if (feed.session.getSignal("vehicle.speed").getValue() != null) throw new AssertionError("invalid raw speed");
+        feed.session.close();
+        for (VehicleType type : new VehicleType[] {VehicleType.PD_KR, VehicleType.JSN_KR}) {
+            Feed other = new Feed(type);
+            other.input.onMicomSpeed(100, ++other.now[0]);
+            if (other.session.getSignal("vehicle.speed").getValue() != null || other.input.isSpeedUnitAssumed())
+                throw new AssertionError(type + " assumed a unit");
+            other.session.close();
+        }
+    }
+    private static void expect(Feed feed, String id, Object wanted, String step) {
+        Object value = feed.session.getSignal(id).getValue();
+        if (wanted == null ? value != null : !wanted.equals(value)) throw new AssertionError(step + ": " + id + "=" + value);
+    }
+    /** Synthetic records in the layouts of CGW1, TCS13, CLU12 and ESP12. */
+    private static void bodySignals() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        byte[] gateway = new byte[8];
+        String left = "body.turn_signal.left", right = "body.turn_signal.right", parking = "body.parking_brake";
+        gateway[7] = 0x10;
+        feed.input.onHscanBytes(frame(1, gateway), ++feed.now[0]);
+        expect(feed, left, false, "rest"); expect(feed, right, false, "rest"); expect(feed, parking, true, "parked");
+        // Flashing at 0.7 s must read as one steady signal, and stop a second after the last flash.
+        gateway[7] = 0;
+        for (int i = 0; i < 20; i++) {
+            gateway[2] = (byte) (i % 2 == 0 ? 8 : 0);
+            feed.now[0] += 350; feed.input.onHscanBytes(frame(1, gateway), feed.now[0]);
+            expect(feed, left, true, "left flash " + i); expect(feed, right, false, "left flash " + i);
+        }
+        expect(feed, parking, false, "released");
+        feed.now[0] += 649; feed.input.onHscanBytes(frame(1, gateway), feed.now[0]);
+        expect(feed, left, true, "just before the hold ends");
+        feed.now[0] += 1; feed.input.onHscanBytes(frame(1, gateway), feed.now[0]);
+        expect(feed, left, false, "hold over");
+        gateway[7] = 0x40;
+        feed.input.onHscanBytes(frame(1, gateway), ++feed.now[0]);
+        expect(feed, right, true, "right"); expect(feed, left, false, "right");
+        feed.input.disconnectHscan(); gateway[7] = 0;
+        feed.input.onHscanBytes(frame(1, gateway), ++feed.now[0]);
+        expect(feed, right, false, "a lost connection forgets the flash");
+        gateway[2] = 0x18; gateway[7] = (byte) 0xb0;
+        feed.input.onHscanBytes(frame(1, gateway), ++feed.now[0]);
+        expect(feed, left, null, "unknown code"); expect(feed, right, null, "unknown code"); expect(feed, parking, null, "unknown code");
+
+        byte[] brake = new byte[8]; brake[7] = 0x10;
+        feed.input.onHscanBytes(frame(0x1b, brake), ++feed.now[0]); expect(feed, "driver.brake_pedal", true, "pressed");
+        brake[7] = (byte) 0xef;
+        feed.input.onHscanBytes(frame(0x1b, brake), ++feed.now[0]); expect(feed, "driver.brake_pedal", false, "released");
+
+        feed.input.onHscanBytes(frame(3, new byte[] {0x40, (byte) 0xe2, 1, (byte) 0xff}), ++feed.now[0]);
+        expect(feed, "vehicle.odometer", 12345.6f, "odometer");
+        feed.input.onHscanBytes(frame(3, new byte[] {-1, -1, -1, 0}), ++feed.now[0]); expect(feed, "vehicle.odometer", null, "no odometer");
+
+        byte[] motion = new byte[8];
+        int[] raws = {4095, 5095, 3095}; float[] shown = {0, -10, 10};
+        for (int i = 0; i < raws.length; i++) {
+            motion[5] = (byte) raws[i]; motion[6] = (byte) (raws[i] >> 8);
+            feed.input.onHscanBytes(frame(0x13, motion), ++feed.now[0]); expect(feed, "chassis.yaw_rate", shown[i], "yaw");
+        }
+        motion[6] |= 0x20;
+        feed.input.onHscanBytes(frame(0x13, motion), ++feed.now[0]); expect(feed, "chassis.yaw_rate", null, "yaw sensor flag");
+        feed.session.close();
+        for (VehicleType type : new VehicleType[] {VehicleType.PD_KR, VehicleType.JSN_KR}) {
+            Feed other = new Feed(type);
+            other.input.onHscanBytes(frame(3, new byte[] {1, 0, 0, 0}), ++other.now[0]);
+            other.input.onHscanBytes(frame(0x13, new byte[8]), ++other.now[0]);
+            for (String id : org.jsapi.integration.telemetry.js.JsBodySignals.IDS)
+                if (other.touched.contains(id) || TelemetryInput.hscanSignalIds(type).contains(id)) throw new AssertionError(type + " " + id);
+            other.session.close();
+        }
+    }
+    private static void batterySensor() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        String soc = "electrical.battery_soc", current = "experimental.battery_current", temperature = "experimental.battery_temperature";
+        // 5 A in, 60 %, 20.0 C; the health and starting-voltage bytes carry no information.
+        byte[] data = {(byte) 0xb0, (byte) 0x81, 60, 0, 0, 30, -1, -1};
+        feed.input.onHscanBytes(frame(0, data), ++feed.now[0]);
+        expect(feed, soc, 60f, "no information"); expect(feed, current, 5f, "no information"); expect(feed, temperature, 20f, "no information");
+        for (int[] flags : new int[][] {{0x80, 0}, {0, 0x80}, {0xff, 0x80}, {0x80, 0xff}, {0xff, 0}}) {
+            data[6] = (byte) flags[0]; data[7] = (byte) flags[1];
+            feed.input.onHscanBytes(frame(0, data), ++feed.now[0]);
+            for (String id : new String[] {soc, current, temperature}) expect(feed, id, null, "sensor fault " + flags[0] + " " + flags[1]);
+        }
+        data[6] = 90; data[7] = 100;
+        feed.input.onHscanBytes(frame(0, data), ++feed.now[0]);
+        expect(feed, soc, 60f, "healthy sensor"); expect(feed, current, 5f, "healthy sensor");
+        java.util.Arrays.fill(data, (byte) 255);
+        feed.input.onHscanBytes(frame(0, data), ++feed.now[0]);
+        for (String id : new String[] {soc, current, temperature}) expect(feed, id, null, "empty record");
+        feed.session.close();
+    }
+    /** HSCAN stands in for the outside temperature until the first units packet, and never afterwards. */
+    private static void ambientBeforeUnits() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        byte[] climate = new byte[8]; climate[3] = 91;
+        feed.input.onHscanBytes(frame(0x14, climate), ++feed.now[0]);
+        SignalReading<?> ambient = feed.session.getSignal("environment.ambient_temperature");
+        if (!Float.valueOf(5.5f).equals(ambient.getValue()) || !"climate.ambient".equals(ambient.getSourceId()))
+            throw new AssertionError("ambient before units " + ambient.getValue() + " " + ambient.getSourceId());
+        feed.input.onNModeUnits(new byte[] {2, 0x2e, 0x52}, ++feed.now[0]);
+        climate[3] = 100;
+        feed.input.onHscanBytes(frame(0x14, climate), ++feed.now[0]);
+        ambient = feed.session.getSignal("environment.ambient_temperature");
+        if (!Float.valueOf(6).equals(ambient.getValue()) || !"nmode".equals(ambient.getSourceId()))
+            throw new AssertionError("ambient after units " + ambient.getValue() + " " + ambient.getSourceId());
+        feed.input.onNModeUnits(new byte[] {2, (byte) 200, 0x52}, ++feed.now[0]);
+        if (feed.session.getSignal("environment.ambient_temperature").getValue() != null)
+            throw new AssertionError("the stand-in came back after an invalid units packet");
+        feed.input.reset(); climate[3] = (byte) 255;
+        feed.input.onHscanBytes(frame(0x14, climate), ++feed.now[0]);
+        if (feed.session.getSignal("environment.ambient_temperature").getValue() != null) throw new AssertionError("no sensor");
+        feed.session.close();
+    }
+    private static byte[] clusterSpeed(int halfKmh, int unit) {
+        return frame(2, new byte[] {0, (byte) halfKmh, (byte) (0x94 | unit << 1 | halfKmh >>> 8), 0x20});
+    }
+    private static void expectSource(Feed feed, float wanted, String source, String step) {
+        SignalReading<?> speed = feed.session.getSignal("vehicle.speed");
+        if (!Float.valueOf(wanted).equals(speed.getValue()) || !source.equals(speed.getSourceId()))
+            throw new AssertionError(step + ": " + speed.getValue() + " from " + speed.getSourceId());
+    }
+    /** MICOM only speaks when the number changes; the cluster record keeps a steady speed and a stop current. */
+    private static void clusterSpeedWhileMicomIsQuiet() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        feed.input.onHscanBytes(clusterSpeed(0, 0), ++feed.now[0]);
+        expectSource(feed, 0, "cluster.speed", "standing before any MICOM speed");
+        feed.input.onMicomSpeed(64, ++feed.now[0]);
+        feed.now[0] += 500; feed.input.onHscanBytes(clusterSpeed(140, 0), feed.now[0]);
+        expectSource(feed, 64, "micom", "recent MICOM speed wins");
+        for (int i = 0; i < 50; i++) { feed.now[0] += 500; feed.input.onHscanBytes(clusterSpeed(127, 0), feed.now[0]); }
+        expectSource(feed, 64, "cluster.speed", "steady speed keeps the MICOM number");
+        feed.input.onNModeUnits(new byte[] {2, 0x2e, 0x52}, ++feed.now[0]);
+        expectSource(feed, 64, "cluster.speed", "units leave it alone");
+        feed.input.onMicomSpeed(63, ++feed.now[0]);
+        expectSource(feed, 63, "micom", "a new MICOM speed wins at once");
+        feed.now[0] += 1000; feed.input.onHscanBytes(clusterSpeed(3, 0), feed.now[0]);
+        expectSource(feed, 1.5f, "cluster.speed", "contradicted MICOM speed");
+        feed.now[0] += 100; feed.input.onHscanBytes(clusterSpeed(125, 0), feed.now[0]);
+        expectSource(feed, 62.5f, "cluster.speed", "a contradicted number does not come back");
+        feed.input.onMicomSpeed(1, ++feed.now[0]);
+        feed.now[0] += 1000; feed.input.onHscanBytes(clusterSpeed(0, 0), feed.now[0]);
+        expectSource(feed, 0, "cluster.speed", "standing still reads zero");
+        // Nothing is taken from an invalid, short or mph record.
+        feed.now[0] += 2000;
+        feed.input.onHscanBytes(clusterSpeed(511, 0), feed.now[0]);
+        feed.input.onHscanBytes(clusterSpeed(80, 1), feed.now[0]);
+        feed.input.onHscanBytes(frame(2, new byte[] {0, 80, 0, 0, 0}), feed.now[0]);
+        if (feed.session.getSignal("vehicle.speed").getState() != SignalState.STALE) throw new AssertionError("unusable record");
+        feed.input.reset();
+        feed.input.onHscanBytes(clusterSpeed(127, 0), ++feed.now[0]);
+        expectSource(feed, 63.5f, "cluster.speed", "no MICOM number survives a reset");
+        feed.session.close();
+        for (VehicleType type : new VehicleType[] {VehicleType.PD_KR, VehicleType.JSN_KR}) {
+            Feed other = new Feed(type);
+            other.input.onHscanBytes(clusterSpeed(80, 0), ++other.now[0]);
+            if ("cluster.speed".equals(other.session.getSignal("vehicle.speed").getSourceId()))
+                throw new AssertionError(type + " used the JS rule");
+            other.session.close();
+        }
+    }
+    /** Fuel economy summed with a wrongly assumed unit starts over. */
+    private static void fuelAfterWrongUnit() {
+        Feed feed = new Feed(VehicleType.JS_KR);
+        for (int i = 0; i < 25; i++) {
+            feed.now[0] += 1000;
+            feed.input.onMicomSpeed(100, feed.now[0]);
+            feed.input.onHscanBytes(fuelFrame(50), feed.now[0]);
+        }
+        float assumed = ((Float) feed.session.getSignal("experimental.fuel_economy").getValue()).floatValue();
+        feed.input.onNModeUnits(new byte[] {1, 0, 0}, ++feed.now[0]);
+        if (feed.session.getSignal("experimental.fuel_economy").getValue() != null) throw new AssertionError("old fuel economy");
+        for (int i = 0; i < 25; i++) {
+            feed.now[0] += 1000;
+            feed.input.onMicomSpeed(100, feed.now[0]);
+            feed.input.onHscanBytes(fuelFrame(50), feed.now[0]);
+        }
+        float known = ((Float) feed.session.getSignal("experimental.fuel_economy").getValue()).floatValue();
+        if (Math.abs(known / assumed - 1.609344f) > 0.001f) throw new AssertionError("fuel economy " + assumed + " " + known);
+        feed.session.close();
+    }
     private static void unknownDriveMode() {
         Feed feed = new Feed(VehicleType.JS_KR);
         byte[] data = new byte[8]; data[5] = 0x30;
@@ -298,9 +508,14 @@ public final class TelemetryInputReplayTest {
         fuelInput.onHscanBytes(fuelFrame(50), 1000);
         fuelInput.onMicomSpeed(0, 2000);
         fuelInput.onHscanBytes(fuelFrame(50), 2000);
-        if (!fuel.contains("0.0:km/L:2000")) throw new AssertionError("zero fuel economy: " + fuel);
-        fuelInput.onHscanBytes(fuelFrame(65535), 2100);
-        if (!fuel.contains("invalid:2100")) throw new AssertionError("invalid fuel input: " + fuel);
+        for (String entry : fuel) if (!entry.startsWith("invalid:")) throw new AssertionError("fuel economy while standing: " + fuel);
+        for (int at = 3000; at <= 28000; at += 1000) {
+            fuelInput.onMicomSpeed(100, at);
+            fuelInput.onHscanBytes(fuelFrame(50), at);
+        }
+        if (!fuel.get(fuel.size() - 1).endsWith(":km/L:28000")) throw new AssertionError("fuel economy: " + fuel);
+        fuelInput.onHscanBytes(fuelFrame(65535), 28100);
+        if (!fuel.contains("invalid:28100")) throw new AssertionError("invalid fuel input: " + fuel);
         if (TelemetryInput.hscanSignalIds(VehicleType.PD_KR).contains("experimental.fuel_economy") ||
             TelemetryInput.hscanSignalIds(VehicleType.JSN_KR).contains("experimental.fuel_economy")) throw new AssertionError("fuel profile");
         final List<String> gear = new ArrayList<String>();
@@ -339,6 +554,12 @@ public final class TelemetryInputReplayTest {
         selectorAndGear();
         valueAfterInvalidSample();
         unitChange();
+        speedBeforeUnits();
+        clusterSpeedWhileMicomIsQuiet();
+        ambientBeforeUnits();
+        bodySignals();
+        batterySensor();
+        fuelAfterWrongUnit();
         unknownDriveMode();
         steeringSign();
         emittedSignalsAreListed();

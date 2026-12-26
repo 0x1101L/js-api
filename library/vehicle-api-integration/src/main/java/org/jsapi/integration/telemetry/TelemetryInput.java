@@ -1,5 +1,6 @@
 package org.jsapi.integration.telemetry;
 
+import org.jsapi.integration.telemetry.js.JsBodySignals;
 import org.jsapi.plugin.VehicleType;
 
 /** Packet-to-signal bridge. Timestamps must be nonnegative monotonic milliseconds. */
@@ -35,11 +36,11 @@ public final class TelemetryInput {
             ? new int[] {3,4,5,6,22,23,24,25,26,27,29}
             : type == VehicleType.PD_KR
             ? new int[] {0,1,2,7,9,10,11,12,13,14,15,16,17,18,19,20,21,25,26,27,29,30,31,32,33}
-            : new int[] {1,2,9,10,11,12,13,17,18,19,20,21,25,26,27,29,30,31,32,33,34,35};
+            : new int[] {1,2,7,9,10,11,12,13,14,17,18,19,20,21,25,26,27,29,30,31,32,33,34,35};
         java.util.List<String> ids = new java.util.ArrayList<String>();
         for (int i : indexes) ids.add(IDS[i]);
         if (type != VehicleType.JSN_KR) { ids.add("transmission.selector"); ids.add("transmission.gear"); }
-        if (type == VehicleType.JS_KR) { ids.add("drive.mode"); ids.add("experimental.fuel_economy"); }
+        if (type == VehicleType.JS_KR) { ids.add("drive.mode"); ids.add("experimental.fuel_economy"); ids.addAll(java.util.Arrays.asList(JsBodySignals.IDS)); }
         return java.util.Collections.unmodifiableList(ids);
     }
     /** N-mode listener paths only, with the same caveat. Ambient temperature arrives in the units packet, which PD skips. */
@@ -53,12 +54,24 @@ public final class TelemetryInput {
     }
     /** Views treated as the rear camera screen. Dashboard's rule; the OEM meaning of the codes is unverified. */
     public static boolean isRearView(int view) { return view == 1 || view == 3; }
+    /**
+     * Source of a JS speed that the cluster's HSCAN record confirmed or supplied while MICOM was quiet. Not named
+     * hscan: a session prefers that source over MICOM, but here the later of the two must win.
+     */
+    public static final String CLUSTER_SPEED = "cluster.speed";
+    /** Source of a JS outside temperature taken from HSCAN before the first units packet. */
+    public static final String CLIMATE_AMBIENT = "climate.ambient";
     private final VehicleType type;
     private int rearView;
     private final Sink sink;
     private RawSink rawSink;
     private Observer observer;
     private final Telemetry telemetry = new Telemetry();
+    private final JsBodySignals body = new JsBodySignals();
+    private final JsBodySignals.Sink bodySink = new JsBodySignals.Sink() {
+        public void signal(String id, Object value, String unit, long at) { TelemetryInput.this.signal(id, value, unit, "hscan", at); }
+        public void unavailable(String id, long at) { TelemetryInput.this.unavailable(id, "hscan", at, "INVALID_SAMPLE"); }
+    };
     private final HscanFrameDecoder frame;
     private final long[] counts = new long[IDS.length];
     private long lastHscanAt = -1;
@@ -75,6 +88,7 @@ public final class TelemetryInput {
                 else if (TelemetryInput.this.type == VehicleType.PD_KR) telemetry.hscanPd(0xc7, function, data, at);
                 else telemetry.hscanJsn(0xc7, function, data, at);
                 publish(at, "hscan");
+                if (TelemetryInput.this.type == VehicleType.JS_KR) body.receive(function, data, at, bodySink);
                 if (TelemetryInput.this.type == VehicleType.JS_KR && function == 0x22) { lastFuelAt = at; publishFuel(at); }
                 if (TelemetryInput.this.type == VehicleType.JS_KR && function == 4 && data.length == 8) {
                     Telemetry.JsDriveMode mode = telemetry.jsDriveMode(at);
@@ -98,20 +112,26 @@ public final class TelemetryInput {
         frame.accept(bytes, 0, bytes.length, at);
     }
     public synchronized void onMicomSpeed(int raw, long at) { if (at >= 0) { telemetry.speed(raw, at); publish(at, "micom"); if (lastFuelAt >= 0) publishFuel(at); } }
+    /** JS only: true until a units packet arrives. Speed then uses the last known unit, km/h at first. */
+    public synchronized boolean isSpeedUnitAssumed() { return telemetry.jsSpeedUnitAssumed(); }
     public synchronized void onNModeUnits(byte[] data, long at) {
         if (at < 0) return;
+        boolean assumed = telemetry.jsSpeedUnitAssumed();
+        boolean standIn = assumed && telemetry.sample(Telemetry.AMBIENT, at).seen;
         Telemetry.Sample before = telemetry.sample(7, at);
         telemetry.units(data, at);
         Telemetry.Sample speed = telemetry.sample(7, at);
         String source = type == VehicleType.PD_KR ? "hscan" : "micom";
         if (before.valid && !speed.valid) {
             unavailable("vehicle.speed", source, at, "UNITS_INVALID");
-        } else if (speed.valid && (!before.valid || before.value != speed.value)) {
-            // The unit changed under a speed that is still current: same receipt, new km/h value.
+        } else if (speed.valid && !telemetry.jsSpeedFromCluster() && (assumed || !before.valid || before.value != speed.value)) {
+            // The unit changed or was confirmed under a speed that is still current: same receipt, new reading.
             signal("vehicle.speed", Float.valueOf(speed.value), Telemetry.UNITS[7], source, at - speed.ageMs);
         }
-        if (lastFuelAt >= 0 && before.valid != speed.valid) publishFuel(at);
+        if (lastFuelAt >= 0 && (before.valid != speed.valid || assumed)) publishFuel(at);
         publish(at, "nmode");
+        // The stand-in never expires, so it must not come back after a later invalid packet.
+        if (standIn) unavailable(IDS[Telemetry.AMBIENT], CLIMATE_AMBIENT, at, "UNITS_RECEIVED");
     }
     public synchronized void onNModeRpm(byte[] data, long at) { if (at >= 0) { telemetry.rpm(data, at); telemetry.calculateObserved(at); publish(at, "nmode"); } }
     public synchronized void onNModeTemperatures(byte[] data, long at) { if (at >= 0) { telemetry.temperatures(data, at); publish(at, "nmode"); } }
@@ -127,7 +147,7 @@ public final class TelemetryInput {
         }
     }
     public synchronized void onNModeAdditional(byte[] data, long at) { if (at >= 0) { telemetry.additional(data, at); publish(at, "nmode"); } }
-    public synchronized void reset() { frame.reset(); telemetry.clear(); telemetry.rearView(rearView); java.util.Arrays.fill(counts, 0); lastHscanAt = -1; lastFuelAt = -1; }
+    public synchronized void reset() { frame.reset(); body.clear(); telemetry.clear(); telemetry.rearView(rearView); java.util.Arrays.fill(counts, 0); lastHscanAt = -1; lastFuelAt = -1; }
     public synchronized String transmissionType(int setting, long at) {
         telemetry.jsTransmissionSetting(setting);
         if (setting == 1) return "DCT";
@@ -136,6 +156,7 @@ public final class TelemetryInput {
     }
     public synchronized void disconnectHscan() {
         frame.reset();
+        body.clear();
         lastHscanAt = -1;
         lastFuelAt = -1;
         if (type == VehicleType.JS_KR) { telemetry.clearJsTirePressure(); telemetry.resetFuelTrial(); }
@@ -184,7 +205,9 @@ public final class TelemetryInput {
             Telemetry.Sample sample = telemetry.sample(i, at);
             if (sample.receivedCount == counts[i]) continue;
             counts[i] = sample.receivedCount;
-            String sampleSource = i >= Telemetry.POWER && i <= Telemetry.BOOST && "nmode".equals(source) ? "derived" : source;
+            String sampleSource = i >= Telemetry.POWER && i <= Telemetry.BOOST && "nmode".equals(source) ? "derived"
+                    : i == 7 && telemetry.jsSpeedFromCluster() ? CLUSTER_SPEED
+                    : i == Telemetry.AMBIENT && type == VehicleType.JS_KR && "hscan".equals(source) ? CLIMATE_AMBIENT : source;
             if (!sample.valid || Float.isNaN(sample.value) || Float.isInfinite(sample.value)) {
                 if (i == 8) {
                     unavailable("transmission.gear", source, at, "INVALID_SAMPLE");

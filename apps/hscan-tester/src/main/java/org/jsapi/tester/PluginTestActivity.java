@@ -178,7 +178,7 @@ public final class PluginTestActivity extends Activity {
         TextView safety = new TextView(this);
         safety.setText("정차 중이나 동승자만 조작하세요. 운전 중에는 조작하지 마세요."); layout.addView(safety);
         traceNotice = new TextView(this);
-        traceNotice.setText("남기는 것: 차량 원본 바이트, 해석 결과, 기기 빌드 정보\n남기지 않는 것: 위치, 계정, 기기 일련번호, 블루투스, 미디어");
+        traceNotice.setText("남기는 것: 차량 원본 바이트, 기기 빌드 정보\n남기지 않는 것: 위치, 계정, 기기 일련번호, 블루투스, 미디어");
         layout.addView(traceNotice);
         transmission = choices(layout, "변속기 (선택)", new String[] {"UNKNOWN", "DCT", "MANUAL", "AT"});
         market = choices(layout, "시장 (선택)", new String[] {"선택 안 함", "KR", "OTHER"});
@@ -263,7 +263,7 @@ public final class PluginTestActivity extends Activity {
             if (state.isFinished() && !wasFinished && screenActive) refreshTraceFiles(false);
             wasFinished = state.isFinished();
         } else wasFinished = false;
-        String notice = "남기는 것: 차량 원본 바이트, 해석 결과, 기기 빌드 정보\n남기지 않는 것: 위치, 계정, 기기 일련번호, 블루투스, 미디어";
+        String notice = "남기는 것: 차량 원본 바이트, 기기 빌드 정보\n남기지 않는 것: 위치, 계정, 기기 일련번호, 블루투스, 미디어";
         if (session != null && "LIMITED".equals(session.getStatus().getMode().name())) notice += "\n막힌 입력만 남습니다";
         traceNotice.setText(notice);
     }
