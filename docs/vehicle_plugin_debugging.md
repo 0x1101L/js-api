@@ -59,7 +59,7 @@
 - DCT 온도는 요청하지 않는다. 화면을 떠나면 세션과 기록이 끝난다.
 - 로그 태그 `JSAPI_FIELD`에는 단계 이름, 연결 상태, 값이 있는 신호 개수만 쓰고 차량 값은 쓰지 않는다.
 
-`scripts/field_session.py`는 APK 설치, 단계 안내, 로그 수신, 파일 회수, 묶음 만들기를 이어서 한다. `scripts/build_field_kit.py`가 서명 APK와 함께 실행 묶음을 만든다. 가짜 adb로 호스트 시험을 했으며 실제 차량에서는 미확인이다.
+`scripts/field_session.py`는 APK 설치, 단계 안내, 로그 수신, 파일 회수, 묶음 만들기를 이어서 한다. 단계마다 Tester·Consumer·Dashboard와 각 스레드의 평균 CPU 사용률도 `session.jsonl`에 남기고, 30초 넘는 단계는 요약에 보여 준다. 앱 수치는 코어 하나를 다 쓰면 100%다. `scripts/build_field_kit.py`가 서명 APK와 함께 실행 묶음을 만든다. 가짜 adb로 호스트 시험을 했으며 실제 차량에서는 미확인이다.
 
 ```sh
 python3 field_session.py check   # 차 없이 파일과 adb 확인

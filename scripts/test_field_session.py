@@ -80,6 +80,20 @@ elif args[0] == 'shell':
         out = b'    versionCode=27 targetSdk=17\n' if (state / (command.split()[2] + '.apk')).exists() else b''
     elif command.startswith('dumpsys window'):
         out = (state / 'focus').read_bytes()
+    elif command == 'ps':
+        out = b'USER PID PPID VSIZE RSS WCHAN PC NAME\nu0_a1 70 1 9 9 ffff 0000 S org.jsapi.tester\nu0_a2 80 1 9 9 ffff 0000 S com.veloster.dashboard\nu0_a3 90 1 9 9 ffff 0000 S com.other.app\n'
+    elif command.startswith('cat /proc/uptime /proc/stat'):
+        # 부를 때마다 40초가 흐르고 Tester는 4초, 그중 읽기 스레드는 1초를 쓴다.
+        count = state / 'cpu-count'
+        n = int(count.read_text()) + 1 if count.exists() else 1
+        count.write_text(str(n))
+        line = lambda pid, name, ticks: '%%d (%%s) S 1 0 0 0 0 0 0 0 0 0 %%d 0 0 0 20 0 5 0 500 9 9\n' %% (pid, name, ticks)
+        out = ('%%d.00 5.00\ncpu  %%d 0 0 %%d 0 0 0 0 0 0\ncpu0 1 0 0 1 0 0 0 0 0 0\nintr 5 5\n' %% (100 + 40 * n, 2000 * n, 6000 * n)
+               + line(70, 'org.jsapi.tester', 400 * n) + line(80, 'veloster.dashboard', 800 * n)
+               + line(70, 'org.jsapi.tester', 300 * n) + line(71, 'jsapi-hscan (r)', 100 * n)
+               + line(80, 'veloster.dashboard', 800 * n)).encode()
+        if (state / 'nocpu').exists():
+            code, out = 1, b'/proc/stat: Permission denied\n'
     elif command.startswith('cat /proc/uptime'):
         out = b'123.45 100.00\n'
     elif command.startswith('screencap'):
@@ -188,6 +202,12 @@ class FieldSessionTest(unittest.TestCase):
         self.assertIn('vehicle.speed: 12.5 ~ 12.5', summary)
         self.assertIn('transmission.gear: PERMISSION_DENIED', summary)
         self.assertIn('Dashboard js-api 경로: 1초 기록, 값이 나온 칸 1/36', summary)
+        cpu = [r for r in records if r['kind'] == 'cpu']
+        self.assertTrue(cpu and all(r['ok'] and r['system'] == 25.0 for r in cpu))
+        self.assertEqual({'org.jsapi.tester': {'percent': 10.0, 'threads': {'org.jsapi.tester': 7.5, 'jsapi-hscan (r)': 2.5}},
+                          'com.veloster.dashboard': {'percent': 20.0, 'threads': {'veloster.dashboard': 20.0}}}, cpu[0]['apps'])
+        self.assertIn('DRIVE_JSAPI (40초) com.veloster.dashboard: 20%, 차 전체 25.0%', summary)
+        self.assertNotIn(b'com.other.app', text)
         # 차량이나 시스템을 바꾸는 명령은 없다.
         for word in ('exec-out', 'setprop', 'settings put', 'logcat -c', 'reboot', 'pm clear', 'su ', 'uninstall com.veloster', 'input '):
             self.assertNotIn(word, calls)
@@ -209,6 +229,23 @@ class FieldSessionTest(unittest.TestCase):
         steps = [r['step'] for r in self.records() if r['kind'] == 'step']
         self.assertIn('RESTART_JSAPI', steps)
         self.assertNotIn('DRIVE_LEGACY', steps)
+
+    def test_unreadable_cpu_does_not_stop_the_session(self):
+        (self.state / 'nocpu').touch()
+        done = self.play('run', '--short')
+        self.assertEqual(0, done.returncode, done.stdout)
+        self.assertIn('모든 단계가 끝났습니다', done.stdout)
+        self.assertEqual({False}, {r['ok'] for r in self.records() if r['kind'] == 'cpu'})
+        self.assertIn('CPU 측정: 30초 넘는 단계의 값이 아직 없습니다', done.stdout)
+
+    def test_restarted_app_has_no_cpu_figure(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        from field_session import cpu_use
+        app = lambda pid: {'a': {'pid': pid, 'start': '5', 'ticks': 9, 'threads': {}}}
+        self.assertEqual({'a': {'restarted': True}}, cpu_use({'up': 1.0, 'apps': app('7')}, {'up': 50.0, 'apps': app('8')})['apps'])
+        # 차가 다시 켜지면 시각이 뒤로 간다.
+        self.assertEqual({'ok': False}, cpu_use({'up': 50.0, 'apps': {}}, {'up': 9.0, 'apps': {}}))
 
     def test_broken_copy_is_never_deleted(self):
         (self.state / 'mangle').touch()

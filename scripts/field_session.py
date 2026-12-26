@@ -339,6 +339,37 @@ class Session:
         match = re.match(r'\s*(\d+\.\d+)', self.adb.shell('cat /proc/uptime')[1])
         return int(float(match.group(1)) * 1000) if match else None
 
+    def cpu(self):
+        """우리 앱의 누적 CPU 시간(1/100초). 단계 앞뒤의 차이로 사용률을 구한다. 읽지 못해도 진행은 막지 않는다."""
+        ours, sample = {}, {'apps': {}}
+        for line in self.adb.shell('ps', timeout=10)[1].splitlines():
+            part = line.split()
+            if len(part) > 2 and part[1].isdigit() and part[-1].split(':')[0] in (TESTER, CONSUMER, DASHBOARD):
+                ours[part[1]] = part[-1]
+        files = ''.join(' /proc/%s/stat' % pid for pid in ours) + ''.join(' /proc/%s/task/*/stat' % pid for pid in ours)
+        text = self.adb.shell('cat /proc/uptime /proc/stat' + files, timeout=10)[1] if ours else ''
+        pid = None
+        for line in text.splitlines():
+            up = re.match(r'(\d+\.\d+) \d+\.\d+\s*$', line)
+            if up:
+                sample['up'] = float(up.group(1))
+            elif line.startswith('cpu '):
+                ticks = [int(n) for n in line.split()[1:9]]
+                sample['total'], sample['idle'] = sum(ticks), sum(ticks[3:5])
+            one = re.match(r'(\d+) \((.*)\) \S (.+)$', line)
+            rest = one.group(3).split() if one else []
+            if len(rest) < 19:
+                continue
+            entry = {'start': rest[18], 'ticks': int(rest[10]) + int(rest[11])}
+            # 앱 전체 줄이 모두 나온 뒤 스레드 줄이 앱 순서대로 나온다. 첫 스레드 번호는 앱 번호와 같다.
+            if one.group(1) in ours and ours[one.group(1)] not in sample['apps']:
+                sample['apps'][ours[one.group(1)]] = dict(entry, pid=one.group(1), threads={})
+                continue
+            pid = one.group(1) if one.group(1) in ours else pid
+            if pid:
+                sample['apps'][ours[pid]]['threads'][one.group(1)] = dict(entry, name=one.group(2))
+        return sample if 'up' in sample else None
+
     def picture(self, step):
         """우리 앱이 앞에 있을 때만 화면을 찍는다."""
         # 이 Android에는 grep이 없을 수 있어 컴퓨터에서 고른다.
@@ -375,6 +406,7 @@ class Session:
         if not shown:
             say('  ! 화면을 자동으로 열지 못했습니다. 차 화면에서 직접 열어 주세요.')
         self.note('step', stage=stage, step=name, begin=self.uptime(), shown=shown)
+        before = self.cpu()
         if seconds and stage != 'DRIVE':
             say('  %d초 뒤에 물어봅니다.' % seconds)
             time.sleep(seconds * self.args.pace)
@@ -382,6 +414,7 @@ class Session:
         if stage == 'DRIVE':
             self.ensure()
         self.note('answer', stage=stage, step=name, end=self.uptime(), answer=answer)
+        self.note('cpu', step=name, **cpu_use(before, self.cpu()))
         state = self.status() if screen == FIELD else None
         if screen == FIELD:
             self.note('field', step=name, state=state)
@@ -543,6 +576,49 @@ class Session:
         say('\n보낼 파일 하나: %s (%.1f MB)' % (archive, archive.stat().st_size / 1e6))
 
 
+def cpu_use(before, after):
+    """두 시점 사이의 평균 사용률. 앱과 스레드는 코어 하나를 다 쓰면 100, 차 전체는 켜진 코어 전부가 100이다."""
+    if not before or not after or after['up'] - before['up'] < 1:
+        return {'ok': False}
+    seconds = after['up'] - before['up']
+    out = {'ok': True, 'seconds': round(seconds, 1), 'apps': {}}
+    if after.get('total', 0) > before.get('total', 0) > 0:
+        idle = (after['idle'] - before['idle']) / (after['total'] - before['total'])
+        out['system'] = round(min(100, max(0, 100 * (1 - idle))), 1)
+    for name, new in after['apps'].items():
+        old = before['apps'].get(name)
+        if not old or (old['pid'], old['start']) != (new['pid'], new['start']):
+            out['apps'][name] = {'restarted': True}
+            continue
+        threads = {}
+        for tid, one in new['threads'].items():
+            was = old['threads'].get(tid)
+            used = one['ticks'] - (was['ticks'] if was and was['start'] == one['start'] else 0)
+            if used > 0:
+                threads[one['name']] = threads.get(one['name'], 0) + used
+        out['apps'][name] = {'percent': round((new['ticks'] - old['ticks']) / seconds, 1), 'threads': {
+            key: round(used / seconds, 2) for key, used in sorted(threads.items(), key=lambda item: -item[1])}}
+    return out
+
+
+def cpu_lines(folder):
+    path, out = folder / 'session.jsonl', []
+    for line in path.read_text(encoding='utf-8').splitlines() if path.is_file() else ():
+        try:
+            one = json.loads(line)
+        except ValueError:
+            continue
+        # 짧은 단계는 화면을 여는 비용이 대부분이라 원본에만 남긴다.
+        if one.get('kind') != 'cpu' or not one.get('ok') or one['seconds'] < 30:
+            continue
+        for name, app in one['apps'].items():
+            if app.get('percent'):
+                top = ', '.join('%s %g' % item for item in list(app['threads'].items())[:4])
+                out.append('  %s (%d초) %s: %g%%, 차 전체 %s%% [%s]' % (
+                    one['step'], one['seconds'], name, app['percent'], one.get('system', '?'), top))
+    return ['CPU 평균 (앱은 코어 하나 = 100%, 30초 넘는 단계만):'] + out if out else ['CPU 측정: 30초 넘는 단계의 값이 아직 없습니다.']
+
+
 def summary(folder):
     """차를 떠나기 전에 볼 짧은 결과. 자세한 분석은 원본으로 한다."""
     signals, paths = {}, {}
@@ -591,6 +667,7 @@ def summary(folder):
     for path, one in sorted(paths.items()):
         out.append('Dashboard %s 경로: %d초 기록, 값이 나온 칸 %d/36 (번호 %s)' % (
             path, one['lines'], len(one['ok']), ' '.join(map(str, sorted(one['ok'])))))
+    out.extend(cpu_lines(folder))
     crashes = 0
     if (folder / 'logcat.txt').is_file():
         crashes = (folder / 'logcat.txt').read_text(encoding='utf-8', errors='replace').count('FATAL EXCEPTION')
