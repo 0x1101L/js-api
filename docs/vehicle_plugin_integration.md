@@ -6,7 +6,7 @@ Android 4.2.2 / API 17 앱에서 JS·PD·JSN의 차량 데이터를 같은 인�
 sh library/vehicle-api-integration/build-sdk.sh build/artifacts/js-api-plugin-api17.jar --plugin-only
 ```
 
-소비 앱은 기기에서 제공하는 OEM 라이브러리와 권한을 사용한다. 예를 들어 MICOM·N모드 경로의 `automotive` 공유 라이브러리 선언은 Tester manifest를 참고한다. 일반 앱에 허용되는 OEM 권한과 차량별 수신 여부는 별도 검증 항목이다. JAR에는 Android framework와 OEM 컴파일 스텁이 포함되지 않는다.
+소비 앱은 기기에서 제공하는 OEM 라이브러리와 권한을 사용한다. 예를 들어 MICOM·N모드 경로의 `automotive` 공유 라이브러리 선언은 Tester manifest를 참고한다. 휴대전화 상태(`phone.*`)를 쓰려면 `<uses-permission android:name="android.permission.BLUETOOTH" />`를 선언한다. 일반 앱에 허용되는 OEM 권한과 차량별 수신 여부는 별도 검증 항목이다. JAR에는 Android framework와 OEM 컴파일 스텁이 포함되지 않는다.
 
 ## 차량과 신호 선택
 

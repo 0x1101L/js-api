@@ -523,7 +523,8 @@ public final class JsApiLifecycleTest {
         session.close();
         await("other threads end", new Condition() { public boolean met() {
             return !alive("jsapi-hscan-reader") && !alive("jsapi-restriction-observer") && !alive("jsapi-pgs")
-                    && !alive("jsapi-nmode-setup") && !alive("jsapi-micom-setup") && !alive("jsapi-ignition-setup");
+                    && !alive("jsapi-nmode-setup") && !alive("jsapi-micom-setup") && !alive("jsapi-ignition-setup")
+                    && !alive("jsapi-phone-setup");
         } });
         check(!session.isTerminated() && removals[0] == 0, "terminated during a service call");
         release.countDown();
@@ -615,6 +616,58 @@ public final class JsApiLifecycleTest {
         check(NModeManager.attempts == 1, "retried after close");
         System.out.println("PASS JsApi OEM listener Looper, retry, rear view and close");
     }
+    private static boolean phone(VehicleSession session, Object connected, Object battery, Object level, Object carrier) {
+        Object[] expected = {connected, battery, level, carrier};
+        String[] ids = {"phone.connected", "phone.battery_level", "phone.signal_level", "phone.carrier"};
+        for (int i = 0; i < ids.length; i++) {
+            SignalReading<?> reading = session.getSignal(ids[i]);
+            Object value = reading.getValue();
+            if (expected[i] == null ? value != null || reading.isAvailable() : !expected[i].equals(value)) return false;
+        }
+        return true;
+    }
+
+    /** Values change only by event, survive the ignition and never outlive the hands-free link. */
+    private static void phoneStatus() {
+        Time time = new Time();
+        VehicleSession session = oemSession(time);
+        JsApi.ReaderLifecycle lifecycle = oemLifecycle(session, time);
+        check(phone(session, null, null, null, null), "phone unknown before any report");
+        // Answers to the opening queries for a phone connected earlier.
+        lifecycle.acceptPhoneBattery(4);
+        lifecycle.acceptPhoneSignal(0, " SKT ");
+        check(phone(session, true, 4, 0, "SKT"), "phone connected before the session");
+        time.now += 3600000;
+        lifecycle.acceptIgnition(true, false);
+        lifecycle.acceptIgnition(false, false);
+        check(phone(session, true, 4, 0, "SKT"), "phone kept over time and ignition");
+        lifecycle.acceptPhoneBattery(6);
+        lifecycle.acceptPhoneSignal(-1, "SKT");
+        check(phone(session, true, null, null, null), "out of range levels refused");
+        lifecycle.acceptPhoneBattery(5);
+        lifecycle.acceptPhoneSignal(5, "");
+        check(phone(session, true, 5, 5, null), "levels return, empty carrier is no value");
+        lifecycle.acceptPhoneLink(3);
+        check(phone(session, false, null, null, null), "disconnecting clears the phone");
+        lifecycle.acceptPhoneLink(0);
+        lifecycle.acceptPhoneBattery(0);
+        lifecycle.acceptPhoneSignal(0, "SKT");
+        check(phone(session, false, null, null, null), "late zero levels after disconnect ignored");
+        lifecycle.acceptPhoneLink(1);
+        lifecycle.acceptPhoneBattery(2);
+        check(phone(session, false, 2, null, null), "levels accepted while connecting");
+        lifecycle.acceptPhoneLink(2);
+        check(phone(session, true, 2, null, null), "connected keeps the first levels");
+        session.close();
+        lifecycle.acceptPhoneBattery(1);
+
+        VehicleSession none = oemSession(time);
+        oemLifecycle(none, time).acceptPhoneBattery(-1);
+        check(phone(none, false, null, null, null), "no phone at start");
+        none.close();
+        System.out.println("PASS JsApi phone status");
+    }
+
     private static boolean alive(String name) {
         for (Thread thread : Thread.getAllStackTraces().keySet()) if (name.equals(thread.getName())) return true;
         return false;
@@ -628,6 +681,7 @@ public final class JsApiLifecycleTest {
             check(ids.contains("environment.ambient_temperature"), type + " ambient");
             check(ids.contains("transmission.dct_temperature.odd") == (type == VehicleType.JS_KR), type + " DCT");
             check(ids.contains("dct.connection") == (type == VehicleType.JS_KR), type + " DCT connection");
+            check(ids.contains("phone.battery_level") == (type == VehicleType.JS_KR), type + " phone");
         }
     }
 
@@ -642,6 +696,7 @@ public final class JsApiLifecycleTest {
         crossThreadReply(root);
         dctFailureRecorded(root);
         oemRegistration();
+        phoneStatus();
         termination();
         supportedList();
         System.out.println("PASS JsApi frame trace recording, limits, recovery and replay");

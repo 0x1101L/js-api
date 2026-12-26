@@ -414,7 +414,7 @@ public final class VehicleSession implements java.io.Closeable {
         long age = clock.nowMillis() - item.getReceivedAtMillis(); long timeout = settings.getTimeoutMillis();
         String id = item.getSignalId();
         if (id.endsWith(".connection") || id.equals("vehicle.ignition") || id.equals("vehicle.rear_view")
-                || id.equals("transmission.type")) {
+                || id.equals("transmission.type") || id.startsWith("phone.")) {
             return age >= 0;
         }
         if (vehicleType == VehicleType.JS_KR && id.equals("experimental.fuel_economy")) {

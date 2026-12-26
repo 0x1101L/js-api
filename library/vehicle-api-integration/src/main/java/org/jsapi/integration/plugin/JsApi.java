@@ -27,6 +27,7 @@ import org.jsapi.integration.telemetry.DctTransport;
 import org.jsapi.integration.oem.DctBinderTransport;
 import org.jsapi.integration.oem.NModeInput;
 import org.jsapi.integration.oem.PgsInput;
+import org.jsapi.integration.oem.PhoneInput;
 import org.jsapi.integration.trace.TraceCapture;
 import org.jsapi.integration.trace.TraceRecorder;
 import org.jsapi.plugin.VehicleSession;
@@ -108,7 +109,8 @@ public final class JsApi {
             capabilities.addAll(java.util.Arrays.asList("ignition.connection", "nmode.connection", "pgs.connection",
                     "vehicle.ignition", "vehicle.rear_view", "vehicle.speed"));
             if (type == VehicleType.JS_KR || type == VehicleType.JSN_KR) capabilities.add("micom.connection");
-            if (type == VehicleType.JS_KR) capabilities.addAll(java.util.Arrays.asList("dct.connection", "transmission.type", "transmission.dct_temperature.odd", "transmission.dct_temperature.even"));
+            if (type == VehicleType.JS_KR) capabilities.addAll(java.util.Arrays.asList("dct.connection", "transmission.type", "transmission.dct_temperature.odd", "transmission.dct_temperature.even",
+                    "hfp.connection", "phone.connected", "phone.battery_level", "phone.signal_level", "phone.carrier"));
         }
         return capabilities;
     }
@@ -129,6 +131,9 @@ public final class JsApi {
         private volatile IgnitionObserver ignition;
         private volatile NModeInput nmode;
         private volatile PgsInput pgs;
+        private volatile PhoneInput phone;
+        /** Last reported hands-free link state, or -1. Broadcast thread only. */
+        private int phoneLink = -1;
         private Looper pgsLooper;
         /** First wait before a failed OEM registration is tried again; doubles up to {@link #RETRY_MAX_MILLIS}. */
         long retryMillis = 2000L;
@@ -364,6 +369,7 @@ public final class JsApi {
                 startIgnition();
                 startNMode();
                 startPgs();
+                if (type == VehicleType.JS_KR) startPhone();
             }
             startRestriction();
             ticker = spawn(new Runnable() { public void run() {
@@ -557,6 +563,60 @@ public final class JsApi {
                 }
                 Looper.loop();
             } });
+        }
+        void startPhone() {
+            register("jsapi-phone-setup", "hfp.connection", new Registration() { void attempt() {
+                PhoneInput input = new PhoneInput(context, new PhoneInput.Callback() {
+                    public void onLink(int state) { acceptPhoneLink(state); }
+                    public void onBattery(int level) { acceptPhoneBattery(level); }
+                    public void onSignal(int strength, String carrier) { acceptPhoneSignal(strength, carrier); }
+                });
+                synchronized (ReaderLifecycle.this) {
+                    if (closed) { input.close(); return; }
+                    phone = input;
+                }
+                input.start();
+            } });
+        }
+        // The phone is independent of the ignition and is not written to a trace.
+        void acceptPhoneLink(int state) {
+            phoneLink = state;
+            if (state == 2) { phoneValue("phone.connected", Boolean.TRUE, Integer.valueOf(state)); return; }
+            phoneValue("phone.connected", Boolean.FALSE, Integer.valueOf(state));
+            // While connecting, the first levels may come before the connected state.
+            if (state == 1) return;
+            phoneValue("phone.battery_level", null, null);
+            phoneValue("phone.signal_level", null, null);
+            phoneValue("phone.carrier", null, null);
+        }
+        /** The Bluetooth app zeroes its levels on disconnect, so a late report must not be shown as real. */
+        private boolean phoneGone() { return phoneLink == 0 || phoneLink == 3; }
+        void acceptPhoneBattery(int level) {
+            if (!phoneGone()) phoneLevel("phone.battery_level", level);
+        }
+        void acceptPhoneSignal(int strength, String carrier) {
+            if (phoneGone()) return;
+            phoneLevel("phone.signal_level", strength);
+            String name = strength < 0 || carrier == null ? "" : carrier.trim();
+            phoneValue("phone.carrier", name.length() == 0 ? null : name, null);
+        }
+        private void phoneLevel(String id, int level) {
+            boolean valid = level >= 0 && level <= 5;
+            phoneValue(id, valid ? Integer.valueOf(level) : null, Integer.valueOf(level));
+            // A phone connected before this session sends no connection event; the Bluetooth app keeps
+            // its levels only while a phone is connected and answers -1 otherwise.
+            if (closed || session.isClosed()) return;
+            try {
+                if (session.getSignal("phone.connected").getValue() == null && (valid || level == -1))
+                    phoneValue("phone.connected", Boolean.valueOf(valid), null);
+            } catch (IllegalStateException ignored) { }
+        }
+        private void phoneValue(String id, Object value, Object raw) {
+            if (closed || session.isClosed()) return;
+            try {
+                session.acceptSignal(SignalReading.state(id, value, raw, null, "hfp", clock.now(),
+                        value == null ? SignalState.NOT_RECEIVED : SignalState.AVAILABLE, null, null), false);
+            } catch (IllegalStateException ignored) { }
         }
         /** Why the decoder is not given an input, or null. */
         private String gate() {
@@ -798,6 +858,7 @@ public final class JsApi {
             if (dct != null) dct.close();
             if (reader != null) try { reader.close(); } catch (IOException ignored) { }
             if (pgs != null) try { pgs.close(); } catch (RuntimeException ignored) { } catch (LinkageError ignored) { }
+            if (phone != null) try { phone.close(); } catch (RuntimeException ignored) { }
             if (nmode != null) try { nmode.close(); } catch (RuntimeException ignored) { } catch (LinkageError ignored) { }
             if (micom != null) try { micom.close(); } catch (MicomReadException ignored) { }
             if (ignition != null) try { ignition.close(); } catch (MicomReadException ignored) { }

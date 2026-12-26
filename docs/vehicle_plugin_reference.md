@@ -96,6 +96,7 @@ public static VehicleSession open(Context context, VehicleType type,
 | `vehicle.rear_view` | `Boolean` | [후방 카메라 화면](#후방-카메라-화면) 표시 여부 |
 | `hscan.connection`, `nmode.connection`, `micom.connection`, `ignition.connection`, `pgs.connection` | `Boolean` | 해당 입력의 연결 또는 등록 성공 시 `true`. 실패 시 값은 `null`이고 `getErrorCode()`에 이유가 있다. |
 | `dct.connection` | `Boolean` | JS만. DCT 온도 요청 경로의 등록 성공 시 `true`. 등록이나 요청이 실패하면 값은 `null`이고 `getErrorCode()`에 이유가 있다. 온도 요청이 꺼져 있거나 꺼지면 `NOT_RECEIVED`다. |
+| `hfp.connection` | `Boolean` | JS만. [휴대전화 상태](#휴대전화-상태) 수신 등록 성공 시 `true`. 앱에 `BLUETOOTH` 권한이 없으면 `PERMISSION_DENIED`다. 휴대전화 연결 여부는 `phone.connected`로 확인한다. |
 
 등록에 실패한 OEM 입력(N모드, MICOM, 점화, 후방 카메라)은 2초 뒤 다시 시도하고 간격을 30초까지 두 배씩 늘린다. `ABI_UNAVAILABLE`(클래스나 메서드가 없음)은 다시 시도하지 않는다. 등록 성공은 값 수신을 뜻하지 않는다.
 
@@ -103,7 +104,7 @@ public static VehicleSession open(Context context, VehicleType type,
 
 `NORMAL` 세션의 `getSupportedSignals()`는 아래 ID를 반환한다. 표의 칸은 그 차종에서 값을 만들 수 있는 입력 경로이고, `—`는 후보가 아니라는 뜻이다. 후보 목록은 권한 승인, 연결 또는 실제 수신을 보장하지 않는다. `LIMITED` 세션은 `vehicle.display_restriction`과 `hscan.connection`만 선언한다. 현행 HMD5의 OEM 권한과 실차 수신은 미확인이다.
 
-**모든 차종 공통** `vehicle.ignition`, `vehicle.rear_view`, `vehicle.display_restriction`, `hscan.connection`, `nmode.connection`, `ignition.connection`, `pgs.connection`. JS와 JSN에는 `micom.connection`이, JS에는 `dct.connection`이 추가된다.
+**모든 차종 공통** `vehicle.ignition`, `vehicle.rear_view`, `vehicle.display_restriction`, `hscan.connection`, `nmode.connection`, `ignition.connection`, `pgs.connection`. JS와 JSN에는 `micom.connection`이, JS에는 `dct.connection`, `hfp.connection`이 추가된다.
 
 | 신호 ID | 단위 | JS | PD | JSN |
 |---|---|---|---|---|
@@ -194,6 +195,23 @@ JS 프로필은 위 목록에 더해 다음 신호를 지원 후보로 선언한
 JS의 `electrical.battery_soc`도 **시험값**이다. 이 차는 `0x00`의 마지막 두 바이트를 모두 `FF`(정보 없음)로 보내는데, 예전에는 그 안의 비트를 센서 오류로 읽어 충전율을 버렸다. 이제 둘 다 `FF`인 경우만 오류로 보지 않는다. 기록에서는 주행하는 동안 44%에서 55%까지 올랐고, 전류를 적분한 충전량과 방향이 맞았다. 계측기로 비교한 값은 아니다. 세 신호 모두 `getDetail()`이 `JsApi.DETAIL_EXPERIMENTAL`(`"EXPERIMENTAL"`)이다.
 
 DCT 온도 요청은 기본 꺼짐이다. 끄거나 조건이 깨지면 중지하고 리스너를 해제한다. 시프트 가이드는 API 신호가 아니라 앱이 `engine.rpm`, `vehicle.speed`, `transmission.gear`와 수신 시각으로 계산한다.
+
+### 휴대전화 상태
+
+JS만 지원한다. 블루투스 핸즈프리(HFP)로 연결된 휴대전화가 차량에 알린 값을 순정 Bluetooth 앱의 방송에서 읽는다. 앱 manifest에 `android.permission.BLUETOOTH`가 필요하다. 권한이 없으면 연결 해제를 알 수 없으므로 아래 신호를 모두 제공하지 않는다.
+
+| 신호 ID | 타입 | 설명 |
+|---|---|---|
+| `phone.connected` | `Boolean` | 핸즈프리 연결 여부. 첫 응답 전에는 `NOT_RECEIVED` |
+| `phone.battery_level` | `Integer` | 배터리 0~5 단계. 퍼센트가 아니다. |
+| `phone.signal_level` | `Integer` | 이동통신 신호 0~5 단계. 통신 서비스가 없을 때도 0이다. |
+| `phone.carrier` | `String` | 통신사 이름. 휴대전화가 보내지 않으면 `NOT_RECEIVED` |
+
+- 값은 바뀔 때만 오므로 시간 만료가 없다. 점화가 바뀌어도 유지하고, 연결이 끊기거나 블루투스가 꺼지면 비운다.
+- 세션을 열 때 순정 전화 앱과 같은 조회 방송 두 개를 보내 이미 연결된 휴대전화의 현재값을 받는다. 차량 통신망으로 보내는 것은 없다.
+- 범위 밖의 값은 `NOT_RECEIVED`이며 받은 정수는 `getRawValue()`에 남는다.
+- 휴대전화 상태는 추적 파일에 기록하지 않는다.
+- 현행 HMD5 이미지의 코드와 호스트 검사로 확인했다. 실차 수신과 CarPlay·Android Auto 사용 중의 동작은 확인하지 않았다.
 
 ## 설정과 단위
 

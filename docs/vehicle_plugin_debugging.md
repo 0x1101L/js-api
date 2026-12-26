@@ -33,6 +33,7 @@
 |---|---|
 | `*.connection`의 값이 `null` | 오류 코드를 확인한다. `PERMISSION_DENIED`는 접근 거부, `ABI_UNAVAILABLE`은 이 기기에 해당 기능이 없음을 뜻한다. 나머지 등록 실패는 최대 30초 간격으로 다시 시도한다. |
 | `pgs.connection`은 `true`인데 `vehicle.rear_view`가 `NOT_RECEIVED` | 연결 후 후방 카메라 화면이 아직 바뀌지 않았다. 정차 상태에서 화면이 바뀐 뒤 다시 확인한다. |
+| `hfp.connection`은 `true`인데 `phone.battery_level`이 `NOT_RECEIVED` | `phone.connected`를 확인한다. `false`면 핸즈프리로 연결된 휴대전화가 없다. |
 | `LIMITED` | 차종 enum과 기기 정보가 맞는지 상태 사유를 확인한다. 원시 수집을 켰다면 접근 가능한 입력은 계속 확인할 수 있다. |
 | `records`가 비어 있음 | 수집을 켠 상태로 연결했는지, 저장 시점까지 입력이 도착했는지 확인한다. |
 | HSCAN `chunk`만 있음 | 제한 모드이거나, 현재 받은 청크에서 프로필이 해석 가능한 프레임을 아직 완성하지 못했을 수 있다. |

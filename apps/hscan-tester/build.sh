@@ -71,6 +71,11 @@ done
   org.jsapi.integration.trace.TraceReplayTest
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses:$WORK/stubs:$SDK_JAR" \
   org.jsapi.integration.plugin.JsApiLifecycleTest "$WORK/trace-test"
+mkdir -p "$WORK/phone-test"
+find "$ROOT/library/vehicle-api-integration/src/test/fakes" -name '*.java' -print > "$WORK/phone-test.list"
+"$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
+  -classpath "$WORK/classes" -d "$WORK/phone-test" @"$WORK/phone-test.list"
+"$JDK/bin/java" -classpath "$WORK/phone-test:$WORK/classes" org.jsapi.integration.oem.PhoneInputHostTest
 FAKES="$ROOT/probes/hscan-diagnostic-broadcast/src/test/fakes"
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -bootclasspath "$SDK_JAR" \
   -classpath "$WORK/classes" -d "$WORK/testclasses" \
