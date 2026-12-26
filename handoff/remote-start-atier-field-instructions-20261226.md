@@ -1,7 +1,14 @@
 # 원격시동 A등급 읽기 전용 + phone-status 실차 테스트 — 실행 지시 (2026-12-26)
 
-- 대상 APK: `handoff/js-api-remote-start-atier-tester-aosp-20261226-145932.apk`
-- 패키지: `org.jsapi.tester` (versionCode 2, versionName 1.1)
+- 최신 대상 APK: `handoff/js-api-remote-start-atier-tester-aosp-20261226-183811.apk`
+  (versionCode 4, versionName 1.3). A·B·phone-status 전부 들어 있는 최신 빌드이며,
+  B등급에서 **BCM 콜백을 메서드 이름 + 값으로 해독**한다(§4 참고).
+  - SHA-256: `97478c1f3a1452972567ef08d5f1aa06e6a66cd264aa4451c2b4057c144cbf12`
+  - consumer: `handoff/js-api-remote-start-atier-tester-aosp-20261226-183811-consumer.apk`
+    (SHA-256 `f62b0bf086c4fec51f9ba3f9c508340a206a2f295b93e898db30178de20d9209`)
+  - 빌드한 소스 커밋: `6cc7c9a041f0ec80743fe9a618a6729b0d737a8a`
+- 이전 APK(참고용): `handoff/js-api-remote-start-atier-tester-aosp-20261226-145932.apk`
+- 패키지: `org.jsapi.tester` (최신 versionCode 4, versionName 1.3)
 - 서명: **AOSP 플랫폼 시험키**(공개, `build/signing-input/platform.pk8`/`platform.x509.pem`로 서명,
   서명자 인증서 SHA-256 `c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8`). 기존에
   설치된 `org.jsapi.tester`(이전 `handoff/js-api-hmd5-*-aosp-*.apk` 계열)와 **같은 서명**이라
@@ -54,23 +61,33 @@ adb install -r handoff/js-api-remote-start-atier-tester-aosp-20261226-145932.apk
 `REMOTE_EXCEPTION_DEAD_OBJECT` / `CALLBACK_TIMEOUT` / `APP_EXCEPTION` / `CALL_TIMEOUT`
 (이 앱이 쓰는 분류, A등급 동기 호출이 3초 넘으면 이 값)
 
-## 4. (선택, 사용자 승인 시만) B등급 리스너 등록/해제 1회
+## 4. (선택, 사용자 승인 시만) B등급 리스너 등록/해제 1회 — BCM 콜백 값 해독
+
+> 이 단계는 아래 **최신 APK(versionCode 4 / 1.3)** 에서 바뀌었다. 이전
+> `callback_txn_N` 방식 대신, BCM 콜백은 메서드 이름과 값으로 해독된다.
 
 1. "B등급 리스너 등록/해제" 버튼을 1회만 누른다.
-2. 등록 후 약 10초 대기 — 콜백이 왔는지 여부만 확인한다(메서드 이름은 모름, 원시
-   `callback_txn_N`으로만 기록됨).
-3. 화면을 강제로 나가거나 앱을 강제 종료하지 않는다 — 10초 후 앱이 자동으로 리스너를
+2. BCM 리스너가 등록되면, 앱이 **9개 void BCM 조회**(getParkBrakeStatus 등, 전부
+   읽기 전용)를 0.3초 간격으로 한 번씩 호출한다. 이 조회들은 값을 void로 돌려주므로,
+   값은 등록해 둔 BCM 리스너 콜백으로 비동기로 도착한다.
+3. 등록 후 약 10초 대기한다. 이 동안 도착한 BCM 콜백은 메서드 이름 + 값으로 표시된다.
+   예: `onDriveModeChanged(txn=17) ... value=[2]`, `onGearStatusInfoChanged(txn=19) ... value=[0,1]`.
+   TMU·전원 리스너 콜백은 예전처럼 번호(`callback_txn_N`)로만 기록된다.
+4. 화면을 강제로 나가거나 앱을 강제 종료하지 않는다 — 10초 후 앱이 자동으로 리스너를
    해제한다.
+5. 회신 때 어떤 콜백이 어떤 값으로 떴는지 그대로 적어 준다. 특히 2개 조회
+   (`getHornHazardBalramStatus`, `getHoodStatusInfo`)는 어느 콜백이 뜨는지 아직
+   불명이라, 이 실행이 그 대응을 확정한다. 값(int)의 의미는 아직 미검증이니, 조작하면서
+   값이 바뀌는지를 함께 보면 라벨을 붙일 수 있다(예: 기어를 P→R→N로 바꾸며
+   `onGearStatusInfoChanged` 값 변화 관찰). 이 값들은 차량 상태 코드로, VIN·위치·전화번호·키가
+   아니며 status-only 기록 범위 안이다.
 
 ## 5. phone-status 읽기 확인(읽기 전용, status-only)
 
-앞선 `20261226-145932` APK에는 이 화면이 없다. A등급 읽기는 그 APK로 끝내도 된다(A등급 코드는 같다). 이 단계에서는
-아래 APK로 업데이트한다.
-
-- APK: `handoff/js-api-remote-start-atier-tester-aosp-20261226-151018.apk` (versionCode 3, versionName 1.2)
-- SHA-256: `d043c75148443ed0e2c556966f077aae987281b73d8fff8435ff114c2093df1f`
-- 빌드한 소스 커밋: `d9c2622d99f2a3491204d62590fe2ca961907a47`
-- 서명: 이전과 같은 AOSP 플랫폼 시험키
+이 화면은 맨 위의 최신 APK(`20261226-183811`, versionCode 4 / 1.3)에 이미 들어 있다.
+그 APK 하나로 A·B·phone-status를 모두 실행할 수 있으니 별도 업데이트가 필요 없다.
+(이전 `20261226-151018` versionCode 3 / 1.2 APK에도 이 화면이 있었다 —
+SHA-256 `d043c75148443ed0e2c556966f077aae987281b73d8fff8435ff114c2093df1f`.)
 
 순서:
 
