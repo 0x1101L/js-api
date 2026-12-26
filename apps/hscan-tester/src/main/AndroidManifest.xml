@@ -14,6 +14,7 @@
     </activity>
     <activity android:name=".PluginTestActivity" android:exported="false" />
     <activity android:name=".FirstTestActivity" android:exported="false" />
+    <activity android:name=".RemoteStartATierActivity" android:exported="false" />
     <service android:name=".TesterApiService" android:exported="true"
         android:permission="org.jsapi.tester.permission.BIND_VEHICLE_API" />
   </application>

@@ -45,6 +45,8 @@ public final class MainActivity extends Activity {
         pluginButton.setText("차량 플러그인 및 원시 데이터 점검");
         Button fieldButton = new Button(this);
         fieldButton.setText("현장 기록 시작 (주행 전에 켜 두기)");
+        Button remoteStartButton = new Button(this);
+        remoteStartButton.setText("원격시동 A등급 읽기 전용 확인(승인된 테스트만)");
         status = new TextView(this);
         status.setText("정차 상태에서 한 번 실행하세요. 값·raw payload는 저장하지 않습니다.\n"
                 + "등록·조회 성공은 실차 값의 의미나 최신성을 증명하지 않습니다.\n");
@@ -56,6 +58,7 @@ public final class MainActivity extends Activity {
         layout.addView(firstTestButton);
         layout.addView(pluginButton);
         layout.addView(fieldButton);
+        layout.addView(remoteStartButton);
         layout.addView(scroll);
         setContentView(layout);
 
@@ -78,6 +81,11 @@ public final class MainActivity extends Activity {
         fieldButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View view) {
                 if (!scanning) startActivity(new Intent(MainActivity.this, FieldSessionActivity.class));
+            }
+        });
+        remoteStartButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View view) {
+                if (!scanning) startActivity(new Intent(MainActivity.this, RemoteStartATierActivity.class));
             }
         });
         takeRequest(getIntent());
