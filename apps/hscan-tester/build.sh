@@ -85,9 +85,11 @@ FAKES="$ROOT/probes/hscan-diagnostic-broadcast/src/test/fakes"
   org.jsapi.tester.FirstTestEvidenceHostTest
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -classpath "$WORK/classes" -d "$WORK/testclasses" \
   "$HERE/src/test/java/org/jsapi/tester/TraceHeaderHostTest.java" \
-  "$HERE/src/test/java/org/jsapi/tester/FieldRecordHostTest.java"
+  "$HERE/src/test/java/org/jsapi/tester/FieldRecordHostTest.java" \
+  "$HERE/src/test/java/org/jsapi/tester/PhoneStatusRecordHostTest.java"
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" org.jsapi.tester.TraceHeaderHostTest
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" org.jsapi.tester.FieldRecordHostTest
+"$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" org.jsapi.tester.PhoneStatusRecordHostTest
 "$JDK/bin/javac" -source 7 -target 7 -Xlint:-options -classpath "$WORK/classes" -d "$WORK/testclasses" \
   "$HERE/src/test/java/org/jsapi/tester/RemoteStartATierWhitelistHostTest.java"
 "$JDK/bin/java" -classpath "$WORK/classes:$WORK/testclasses" org.jsapi.tester.RemoteStartATierWhitelistHostTest

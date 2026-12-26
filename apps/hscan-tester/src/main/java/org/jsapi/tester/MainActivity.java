@@ -47,20 +47,23 @@ public final class MainActivity extends Activity {
         fieldButton.setText("현장 기록 시작 (주행 전에 켜 두기)");
         Button remoteStartButton = new Button(this);
         remoteStartButton.setText("원격시동 A등급 읽기 전용 확인(승인된 테스트만)");
+        Button phoneStatusButton = new Button(this);
+        phoneStatusButton.setText("휴대전화·배터리·스위치 상태 확인 (읽기 전용)");
         status = new TextView(this);
         status.setText("정차 상태에서 한 번 실행하세요. 값·raw payload는 저장하지 않습니다.\n"
                 + "등록·조회 성공은 실차 값의 의미나 최신성을 증명하지 않습니다.\n");
         scanButton.setEnabled(false);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(status);
         layout.addView(scanButton);
         layout.addView(saveButton);
         layout.addView(firstTestButton);
         layout.addView(pluginButton);
         layout.addView(fieldButton);
         layout.addView(remoteStartButton);
-        layout.addView(scroll);
-        setContentView(layout);
+        layout.addView(phoneStatusButton);
+        layout.addView(status);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(layout);
+        setContentView(scroll);
 
         scanButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View view) { runScan(); }
@@ -86,6 +89,11 @@ public final class MainActivity extends Activity {
         remoteStartButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View view) {
                 if (!scanning) startActivity(new Intent(MainActivity.this, RemoteStartATierActivity.class));
+            }
+        });
+        phoneStatusButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View view) {
+                if (!scanning) startActivity(new Intent(MainActivity.this, PhoneStatusActivity.class));
             }
         });
         takeRequest(getIntent());
