@@ -24,5 +24,7 @@
 !/handoff/js-api-vehicle-tester-20261125-ja11.apk
 !/handoff/js-api-hmd5-tester-aosp-*.apk
 !/handoff/js-api-hmd5-consumer-aosp-*.apk
+!/handoff/js-api-remote-start-atier-tester-*.apk
+!/handoff/remote-start-atier-field-instructions-*.md
 # 실차 묶음에는 공개하지 않은 Dashboard와 절차서가 들어 있어 올리지 않는다.
 /handoff/field-kit-*
